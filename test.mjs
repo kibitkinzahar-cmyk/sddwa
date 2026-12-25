@@ -10,12 +10,14 @@ function section(name){
   assert(b >= 0 && e > b, `секция ${name} не найдена`);
   return html.slice(b, e);
 }
-const src = section('CORE') + '\n' + section('RENDER') + '\n' + section('COLOR');
+const src = section('CORE') + '\n' + section('RENDER') + '\n' + section('COLOR') + '\n' + section('VISION');
 const api = new Function(src + `
   return { solvedState, cloneState, applyMove, inverseMove, parseMoveToken, parseAlgorithm,
     moveLabel, isSolved, getStickerAt, frontGrid, NET_CELLS, validateState, randomScramble,
     rotMat, matMulVec, FACE_COLORS, DIR_OF_FACE, FACES6, buildScene, drawScene, renderFrame,
-    pickSticker, rgb2lab, labDist, cellKey, CORNERS, EDGES };
+    pickSticker, rgb2lab, labDist, cellKey, CORNERS, EDGES,
+    trainColorMLP, detectFaceQuad, grayFromData, homographyQuadToImg, applyH,
+    sampleWarpedGrid, mulberry32 };
 `)();
 
 const { solvedState, cloneState, applyMove, parseMoveToken, parseAlgorithm,
@@ -260,6 +262,88 @@ ok('buildScene корректный: активный поворот не лом
   const polys = api.buildScene(st, {yaw:-0.62, pitch:0.42}, turn, 800, 600, 7.4);
   assert(polys.length > 150);
   for(const p of polys) for(const pt of p.pts) assert(isFinite(pt[0]) && isFinite(pt[1]));
+});
+
+console.log('— ИИ-зрение: нейросеть цветов и детект грани —');
+ok('нейросеть цветов держит ≥95% на незнакомом сдвиге освещения', () => {
+  const t0 = Date.now();
+  const refs = {};
+  for(const f of api.FACES6) refs[f] = hexToRgb(api.FACE_COLORS[f]);
+  const mlp = api.trainColorMLP(refs, api.FACES6, {seed: 777});
+  const trainMs = Date.now() - t0;
+  const rng = api.mulberry32(4242);
+  let good = 0, total = 0;
+  for(const f of api.FACES6){
+    const base = refs[f];
+    for(let i=0;i<100;i++){
+      const bright = 0.7 + rng()*0.55;
+      const gains = [bright*(0.8 + rng()*0.45), bright*(0.8 + rng()*0.45), bright*(0.8 + rng()*0.45)];
+      const gamma = 0.82 + rng()*0.4;
+      const off = (rng()*2 - 1) * 12;
+      const rgb = base.map((v, ch) => {
+        const x = Math.pow(Math.max(0, v)/255, gamma) * 255 * gains[ch] + off;
+        return Math.max(0, Math.min(255, x));
+      });
+      total++;
+      if(mlp.predict(rgb).cls === f) good++;
+    }
+  }
+  const acc = good / total;
+  console.log('    (обучение заняло ' + trainMs + ' мс, точность ' + (acc*100).toFixed(1) + '%)');
+  assert(acc >= 0.95, 'точность ' + acc.toFixed(3));
+});
+ok('гомография отображает углы единичного квадрата в четырёхугольник', () => {
+  const quad = [[50,60],[300,40],[320,290],[70,310]];
+  const H = api.homographyQuadToImg(quad);
+  const corners = [[0,0],[1,0],[1,1],[0,1]];
+  for(let i=0;i<4;i++){
+    const p = api.applyH(H, corners[i][0], corners[i][1]);
+    assert(Math.abs(p[0]-quad[i][0]) < 1e-6 && Math.abs(p[1]-quad[i][1]) < 1e-6,
+      'точка ' + i + ': получено ' + p + ', ожидалось ' + quad[i]);
+  }
+  const c = api.applyH(H, 0.5, 0.5);
+  const cx = quad.reduce((a, q) => a + q[0], 0) / 4, cy = quad.reduce((a, q) => a + q[1], 0) / 4;
+  assert(Math.abs(c[0]-cx) < 4 && Math.abs(c[1]-cy) < 4, 'центр ' + c + ' vs ' + [cx, cy]);
+});
+function makeSyntheticFace(){
+  const W = 480, H = 360;
+  const data = new Uint8ClampedArray(W * H * 4);
+  const x0 = 160, y0 = 110, x1 = 330, y1 = 290, cellW = (x1-x0)/3, cellH = (y1-y0)/3;
+  const cellCols = ['U','F','R','D','B','L','F','U','R'].map(f => hexToRgb(api.FACE_COLORS[f]));
+  for(let y=0;y<H;y++) for(let x=0;x<W;x++){
+    const i = (y*W + x) * 4;
+    let col = [28, 30, 38];
+    if(x >= x0 && x < x1 && y >= y0 && y < y1){
+      const c = Math.floor((x-x0)/cellW), r = Math.floor((y-y0)/cellH);
+      const lx = (x-x0) % cellW, ly = (y-y0) % cellH;
+      col = (lx < 3 || ly < 3) ? [16, 16, 18] : cellCols[r*3 + c];
+    }
+    data[i] = col[0]; data[i+1] = col[1]; data[i+2] = col[2]; data[i+3] = 255;
+  }
+  return {data, W, H, x0, y0, x1, y1, cellCols};
+}
+ok('детект находит грань в синтетическом кадре и снимает цвета клеток', () => {
+  const s = makeSyntheticFace();
+  const guide = {x: 175, y: 125, side: 150};
+  const quad = api.detectFaceQuad(api.grayFromData(s.data, s.W, s.H), s.W, s.H, guide);
+  assert(quad, 'грань не найдена');
+  const truth = [[s.x0, s.y0], [s.x1, s.y0], [s.x1, s.y1], [s.x0, s.y1]];
+  for(let i=0;i<4;i++){
+    const d = Math.hypot(quad[i][0]-truth[i][0], quad[i][1]-truth[i][1]);
+    assert(d < 16, 'угол ' + i + ': получено ' + quad[i] + ', ожидался около ' + truth[i]);
+  }
+  const cells = api.sampleWarpedGrid(s.data, s.W, s.H, api.homographyQuadToImg(quad));
+  for(let i=0;i<9;i++) for(let ch=0;ch<3;ch++){
+    assert(Math.abs(cells[i][ch] - s.cellCols[i][ch]) < 22,
+      'клетка ' + i + ' канал ' + ch + ': ' + cells[i] + ' vs ' + s.cellCols[i]);
+  }
+});
+ok('детект не галлюцинирует грань на пустом кадре', () => {
+  const W = 480, H = 360;
+  const data = new Uint8ClampedArray(W*H*4);
+  for(let i=0;i<data.length;i+=4){ data[i] = 90; data[i+1] = 95; data[i+2] = 100; data[i+3] = 255; }
+  const quad = api.detectFaceQuad(api.grayFromData(data, W, H), W, H, {x:175, y:125, side:150});
+  assert.strictEqual(quad, null);
 });
 
 console.log(`\nИтого пройдено: ${passed}`);

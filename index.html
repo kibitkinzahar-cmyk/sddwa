@@ -110,6 +110,8 @@
   #camBox{position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:12px; overflow:hidden; border:1px solid var(--line)}
   #camBox video{position:absolute; inset:0; width:100%; height:100%; object-fit:fill; display:block}
   #camBox.mirror video{transform:scaleX(-1)}
+  #camBox canvas.quadov{position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
+  #camBox.mirror canvas.quadov{transform:scaleX(-1)}
   #camBox.full{position:fixed; inset:0; width:100%; height:100%; z-index:999; border-radius:0; border:none; max-width:none}
   #guide{
     position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); border:2px solid #4ade80;
@@ -251,6 +253,7 @@
         <div id="camBox" style="margin-top:10px; display:none">
           <video id="video" autoplay playsinline muted></video>
           <div id="guide"></div>
+          <canvas id="quadOv" class="quadov"></canvas>
         </div>
         <div class="row" style="margin-top:8px; display:none" id="guideRow">
           <span class="muted">Размер рамки</span>
@@ -282,7 +285,7 @@
 
       <div class="card" id="scanCard">
         <h2>1. Сканирование — «как сейчас собран кубик»</h2>
-        <div class="instr" id="scanInstr">Включите камеру, затем нажмите «Начать сканирование». Программа по очереди попросит показать все 6 граней и считает цвета наклеек.</div>
+        <div class="instr" id="scanInstr">Включите камеру, затем нажмите «Начать сканирование». Программа сама найдёт грань кубика в кадре (голубой контур) — достаточно держать кубик целиком рядом с рамкой. По очереди показывайте все 6 граней: нейросеть выучит цвета именно вашего кубика при вашем свете.</div>
         <div class="stepdots" id="scanDots"></div>
         <div class="camgrids" style="align-items:flex-start">
           <div><p class="glabel">Какую грань показать</p><canvas id="scanMini" width="180" height="136"></canvas></div>
@@ -304,7 +307,7 @@
         <details class="help" open>
           <summary>Инструкция</summary>
           <ol style="padding-left:18px; margin:8px 0">
-            <li><b>Отсканируйте кубик</b> (или задайте состояние вручную во вкладке «Симуляция»). Следуйте подсказкам, показывая грани в рамку при ровном свете.</li>
+            <li><b>Отсканируйте кубик</b> (или задайте состояние вручную во вкладке «Симуляция»). ИИ сам находит грань в кадре (голубой контур) и выравнивает её перспективно — целиться точно в рамку не обязательно. По отсканированным центрам обучается нейросеть цветов под ваш свет.</li>
             <li><b>Нажмите «Начать отслеживание»</b> и держите кубик так, чтобы передняя грань целиком была в рамке, грани — параллельно экрану.</li>
             <li><b>Крутите грани плавно</b>, не закрывая переднюю грань рукой. Каждый распознанный ход сразу повторяется на 3D-кубике слева.</li>
             <li><b>Повернёте кубик целиком в руке</b> (на 90°) — кубик на экране повернётся так же.</li>
@@ -913,6 +916,297 @@ function rgb2lab(rgb){
 function labDist(a, b){ return Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]); }
 /* ==== COLOR END ==== */
 
+/* ==== VISION BEGIN ==== */
+/* ============================================================================
+   ИИ-ЗРЕНИЕ (чистый JS, без DOM и внешних моделей)
+   1) Детект грани кубика в кадре: градиент Собеля → экстремумы рёбер →
+      четырёхугольник грани. Кубик не обязан стоять точно по центру.
+   2) Перспективная коррекция (гомография) → сетка 3×3 снимается с грани
+      напрямую, медианой по центральной части каждой наклейки.
+   3) Нейросеть-классификатор цветов (MLP 10→28→6): обучается на лету при
+      сканировании на 6 центральных наклейках с аугментацией освещения
+      (яркость/температура/гамма), поэтому понимает цвета именно вашего
+      кубика при вашем свете. Работает офлайн, одним файлом.
+   ============================================================================ */
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+/* признаки наклейки: RGB, хроматичность, Lab, насыщенность */
+function rgbToFeatures(s){
+  const r = s[0]/255, g = s[1]/255, b = s[2]/255;
+  const sum = r + g + b + 1e-6, mx = Math.max(r,g,b), mn = Math.min(r,g,b);
+  const lab = rgb2lab([s[0], s[1], s[2]]);
+  const sat = mx > 1e-6 ? (mx - mn) / mx : 0;
+  return [r, g, b, r/sum, g/sum, b/sum,
+    lab[0]/100, Math.max(-1, Math.min(1, lab[1]/128)), Math.max(-1, Math.min(1, lab[2]/128)), sat];
+}
+/* маленькая MLP: вход → tanh-слой → softmax. Обучение мини-батчами (SGD). */
+function TinyMLP(nIn, nHid, nOut, rng){
+  this.nIn = nIn; this.nHid = nHid; this.nOut = nOut;
+  const s1 = Math.sqrt(2/(nIn + nHid)), s2 = Math.sqrt(2/(nHid + nOut));
+  this.W1 = new Float64Array(nIn*nHid);
+  for(let i=0;i<this.W1.length;i++) this.W1[i] = (rng()*2 - 1) * s1;
+  this.b1 = new Float64Array(nHid);
+  this.W2 = new Float64Array(nHid*nOut);
+  for(let i=0;i<this.W2.length;i++) this.W2[i] = (rng()*2 - 1) * s2;
+  this.b2 = new Float64Array(nOut);
+}
+TinyMLP.prototype.forwardInto = function(x, h, o){
+  const nIn = this.nIn, nHid = this.nHid, nOut = this.nOut;
+  for(let j=0;j<nHid;j++){
+    let a = this.b1[j];
+    for(let i=0;i<nIn;i++) a += x[i] * this.W1[i*nHid + j];
+    h[j] = Math.tanh(a);
+  }
+  let mx = -Infinity;
+  for(let k=0;k<nOut;k++){
+    let a = this.b2[k];
+    for(let j=0;j<nHid;j++) a += h[j] * this.W2[j*nOut + k];
+    o[k] = a; if(a > mx) mx = a;
+  }
+  let sum = 0;
+  for(let k=0;k<nOut;k++){ o[k] = Math.exp(o[k] - mx); sum += o[k]; }
+  for(let k=0;k<nOut;k++) o[k] /= sum;
+  return o;
+};
+TinyMLP.prototype.forward = function(x){
+  const h = new Float64Array(this.nHid), o = new Float64Array(this.nOut);
+  this.forwardInto(x, h, o);
+  return {h, out:o};
+};
+TinyMLP.prototype.train = function(X, Y, epochs, rng, lr0){
+  const n = X.length, nIn = this.nIn, nHid = this.nHid, nOut = this.nOut;
+  const idx = new Uint32Array(n);
+  for(let i=0;i<n;i++) idx[i] = i;
+  const h = new Float64Array(nHid), o = new Float64Array(nOut);
+  const d2 = new Float64Array(nOut), d1 = new Float64Array(nHid);
+  const gW1 = new Float64Array(nIn*nHid), gb1 = new Float64Array(nHid);
+  const gW2 = new Float64Array(nHid*nOut), gb2 = new Float64Array(nOut);
+  const BS = 48;
+  for(let ep=0; ep<epochs; ep++){
+    const lr = lr0 * (1 - 0.6 * ep / Math.max(1, epochs));
+    for(let i=n-1;i>0;i--){ const j = (rng()*(i+1))|0; const t = idx[i]; idx[i] = idx[j]; idx[j] = t; }
+    for(let b0=0; b0<n; b0+=BS){
+      const b1 = Math.min(n, b0 + BS), bc = b1 - b0;
+      gW1.fill(0); gb1.fill(0); gW2.fill(0); gb2.fill(0);
+      for(let bi=b0; bi<b1; bi++){
+        const si = idx[bi], x = X[si], y = Y[si];
+        this.forwardInto(x, h, o);
+        for(let k=0;k<nOut;k++) d2[k] = o[k] - (k === y ? 1 : 0);
+        for(let j=0;j<nHid;j++){
+          let a = 0;
+          for(let k=0;k<nOut;k++) a += this.W2[j*nOut + k] * d2[k];
+          d1[j] = a * (1 - h[j]*h[j]);
+        }
+        for(let j=0;j<nHid;j++){
+          gb1[j] += d1[j];
+          for(let k=0;k<nOut;k++) gW2[j*nOut + k] += h[j] * d2[k];
+        }
+        for(let k=0;k<nOut;k++) gb2[k] += d2[k];
+        for(let i=0;i<nIn;i++){
+          const xi = x[i];
+          if(xi === 0) continue;
+          for(let j=0;j<nHid;j++) gW1[i*nHid + j] += xi * d1[j];
+        }
+      }
+      const s = lr / bc;
+      for(let i=0;i<gW1.length;i++) this.W1[i] -= s * gW1[i];
+      for(let i=0;i<gW2.length;i++) this.W2[i] -= s * gW2[i];
+      for(let j=0;j<nHid;j++) this.b1[j] -= s * gb1[j];
+      for(let k=0;k<nOut;k++) this.b2[k] -= s * gb2[k];
+    }
+  }
+};
+/* Обучает классификатор цветов по эталонам refs {класс:[r,g,b]} с аугментацией. */
+function trainColorMLP(refs, classes, opts){
+  opts = opts || {};
+  const perClass = opts.perClass || 240, epochs = opts.epochs || 150;
+  const rng = mulberry32(opts.seed || 20251225);
+  const X = [], Y = [];
+  classes.forEach((cls, ci) => {
+    const base = refs[cls];
+    if(!base) return;
+    const push = rgb => { X.push(rgbToFeatures(rgb)); Y.push(ci); };
+    push(base);
+    for(let i=0;i<perClass;i++){
+      const bright = 0.65 + rng() * 0.65;
+      const gains = [bright*(0.78 + rng()*0.52), bright*(0.78 + rng()*0.52), bright*(0.78 + rng()*0.52)];
+      const gamma = 0.8 + rng() * 0.45;
+      const off = (rng()*2 - 1) * 13;
+      push([0,1,2].map(ch => {
+        let v = Math.pow(Math.max(0, base[ch]) / 255, gamma) * 255 * gains[ch] + off;
+        return Math.max(0, Math.min(255, v));
+      }));
+    }
+  });
+  const mlp = new TinyMLP(X[0].length, 28, classes.length, rng);
+  mlp.train(X, Y, epochs, rng, 0.22);
+  return {
+    mlp, classes,
+    predict(rgb){
+      const out = mlp.forward(rgbToFeatures(rgb)).out;
+      let bi = 0, second = -1;
+      for(let k=0;k<out.length;k++){
+        if(out[k] > out[bi]){ second = out[bi]; bi = k; }
+        else if(out[k] > second) second = out[k];
+      }
+      if(second < 0) second = 0;
+      const prob = out[bi];
+      return {cls: classes[bi], prob, margin: prob - second, conf: Math.round((1 - prob) * 130)};
+    }
+  };
+}
+/* ---------- детект грани ---------- */
+function grayFromData(data, W, H){
+  const g = new Float32Array(W * H);
+  for(let i=0, p=0;i<W*H;i++, p+=4) g[i] = 0.299*data[p] + 0.587*data[p+1] + 0.114*data[p+2];
+  return g;
+}
+function sobelMagnitude(g, W, H){
+  const m = new Float32Array(W * H);
+  for(let y=1;y<H-1;y++){
+    const row = y * W;
+    for(let x=1;x<W-1;x++){
+      const i = row + x;
+      const gx = -g[i-W-1] - 2*g[i-1] - g[i+W-1] + g[i-W+1] + 2*g[i+1] + g[i+W+1];
+      const gy = -g[i-W-1] - 2*g[i-W] - g[i-W+1] + g[i+W-1] + 2*g[i+W] + g[i+W+1];
+      m[i] = Math.sqrt(gx*gx + gy*gy);
+    }
+  }
+  return m;
+}
+/* Ищет четырёхугольник грани рядом с направляющей рамкой guide {x,y,side}.
+   Возвращает [TL,TR,BR,BL] в пикселах кадра или null. */
+function detectFaceQuad(gray, W, H, guide){
+  const mag = sobelMagnitude(gray, W, H);
+  const expand = guide.side * 0.45;
+  const x0 = Math.max(0, Math.floor(guide.x - expand)), x1 = Math.min(W-1, Math.ceil(guide.x + guide.side + expand));
+  const y0 = Math.max(0, Math.floor(guide.y - expand)), y1 = Math.min(H-1, Math.ceil(guide.y + guide.side + expand));
+  if(x1 - x0 < 30 || y1 - y0 < 30) return null;
+  const vals = [];
+  for(let y=y0;y<=y1;y+=2) for(let x=x0;x<=x1;x+=2) vals.push(mag[y*W + x]);
+  if(vals.length < 100) return null;
+  vals.sort((a, b) => a - b);
+  let thr = vals[Math.floor(vals.length * 0.90)] || 0;
+  if(thr < 20) thr = 20;
+  let TL = null, TR = null, BR = null, BL = null, cnt = 0;
+  let mn = Infinity, mx = -Infinity, mxm = Infinity, mxM = -Infinity;
+  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){
+    if(mag[y*W + x] < thr) continue;
+    cnt++;
+    const s = x + y, d = x - y;
+    if(s < mn){ mn = s; TL = [x, y]; }
+    if(s > mx){ mx = s; BR = [x, y]; }
+    if(d > mxM){ mxM = d; TR = [x, y]; }
+    if(d < mxm){ mxm = d; BL = [x, y]; }
+  }
+  if(cnt < 120 || !TL || !TR || !BR || !BL) return null;
+  const quad = [TL, TR, BR, BL];
+  for(let i=0;i<4;i++) for(let j=i+1;j<4;j++)
+    if(quad[i][0] === quad[j][0] && quad[i][1] === quad[j][1]) return null;
+  let area2 = 0;
+  for(let i=0;i<4;i++){
+    const p = quad[i], q = quad[(i+1) % 4];
+    area2 += p[0]*q[1] - q[0]*p[1];
+  }
+  const area = Math.abs(area2) / 2, gArea = guide.side * guide.side;
+  if(area < gArea * 0.38 || area > gArea * 2.9) return null;
+  for(let i=0;i<4;i++){
+    const p = quad[i], q = quad[(i+1) % 4];
+    const len = Math.hypot(q[0]-p[0], q[1]-p[1]);
+    if(len < guide.side * 0.34 || len > guide.side * 2.3) return null;
+  }
+  let sign = 0;
+  for(let i=0;i<4;i++){
+    const a = quad[(i+3) % 4], b = quad[i], cc = quad[(i+1) % 4];
+    const cr = (b[0]-a[0])*(cc[1]-b[1]) - (b[1]-a[1])*(cc[0]-b[0]);
+    if(Math.abs(cr) < gArea * 0.02) return null;
+    const s = cr > 0 ? 1 : -1;
+    if(!sign) sign = s; else if(s !== sign) return null;
+  }
+  return quad;
+}
+/* ---------- гомография: единичный квадрат → четырёхугольник ---------- */
+function solveLinear8(A, b){
+  const n = 8;
+  const M = A.map((row, i) => row.concat(b[i]));
+  for(let col=0; col<n; col++){
+    let piv = col, best = Math.abs(M[col][col]);
+    for(let r=col+1;r<n;r++) if(Math.abs(M[r][col]) > best){ best = Math.abs(M[r][col]); piv = r; }
+    if(best < 1e-12) return null;
+    if(piv !== col){ const t = M[col]; M[col] = M[piv]; M[piv] = t; }
+    const d = M[col][col];
+    for(let j=col;j<=n;j++) M[col][j] /= d;
+    for(let r=0;r<n;r++){
+      if(r === col) continue;
+      const f = M[r][col];
+      if(f === 0) continue;
+      for(let j=col;j<=n;j++) M[r][j] -= f * M[col][j];
+    }
+  }
+  return M.map(row => row[n]);
+}
+function homographyQuadToImg(quad){
+  const src = [[0,0],[1,0],[1,1],[0,1]];
+  const A = [], b = [];
+  for(let i=0;i<4;i++){
+    const x = src[i][0], y = src[i][1], X = quad[i][0], Y = quad[i][1];
+    A.push([x, y, 1, 0, 0, 0, -X*x, -X*y]); b.push(X);
+    A.push([0, 0, 0, x, y, 1, -Y*x, -Y*y]); b.push(Y);
+  }
+  return solveLinear8(A, b);
+}
+function applyH(Hm, u, v){
+  const w = Hm[6]*u + Hm[7]*v + 1;
+  return [(Hm[0]*u + Hm[1]*v + Hm[2]) / w, (Hm[3]*u + Hm[4]*v + Hm[5]) / w];
+}
+function medianOf(arr){
+  arr.sort((a, b) => a - b);
+  return arr[arr.length >> 1];
+}
+/* Снимает сетку 3×3 с кадра через гомографию (медиана по центру наклейки). */
+function sampleWarpedGrid(data, W, H, Hm){
+  const out = [], N = 5, m = 0.30;
+  for(let r=0;r<3;r++) for(let c=0;c<3;c++){
+    const rs = [], gs = [], bs = [];
+    for(let j=0;j<N;j++) for(let i=0;i<N;i++){
+      const u = (c + m + (i/(N-1)) * (1 - 2*m)) / 3;
+      const v = (r + m + (j/(N-1)) * (1 - 2*m)) / 3;
+      const p = applyH(Hm, u, v);
+      const x = Math.max(0, Math.min(W-1, Math.round(p[0])));
+      const y = Math.max(0, Math.min(H-1, Math.round(p[1])));
+      const idx = (y * W + x) * 4;
+      rs.push(data[idx]); gs.push(data[idx+1]); bs.push(data[idx+2]);
+    }
+    out.push([medianOf(rs), medianOf(gs), medianOf(bs)]);
+  }
+  return out;
+}
+/* Запасной путь: сетка по направляющей рамке (медиана по центру клетки). */
+function sampleRectGrid(data, W, H, gx, gy, side){
+  const cell = side / 3, out = [];
+  for(let r=0;r<3;r++) for(let c=0;c<3;c++){
+    const rs = [], gs = [], bs = [];
+    const x0 = gx + (c + 0.27) * cell, x1 = gx + (c + 0.73) * cell;
+    const y0 = gy + (r + 0.27) * cell, y1 = gy + (r + 0.73) * cell;
+    for(let y=Math.max(0, Math.floor(y0)); y<=Math.min(H-1, y1); y+=2){
+      for(let x=Math.max(0, Math.floor(x0)); x<=Math.min(W-1, x1); x+=2){
+        const idx = (y * W + x) * 4;
+        rs.push(data[idx]); gs.push(data[idx+1]); bs.push(data[idx+2]);
+      }
+    }
+    if(rs.length) out.push([medianOf(rs), medianOf(gs), medianOf(bs)]);
+    else out.push([0, 0, 0]);
+  }
+  return out;
+}
+/* ==== VISION END ==== */
+
 /* ============================================================================
    ЧАСТЬ 4 — ПРИЛОЖЕНИЕ (DOM)
    ============================================================================ */
@@ -1409,10 +1703,18 @@ const cam = {
   cooldownUntil: 0,
   lastDetected: null,
   paused: false,
+  mlp: null,              // обученная нейросеть цветов (VISION)
+  quadSm: null,           // сглаженные углы найденной грани (средний кадр)
+  quadMiss: 0,
+  quadFound: false,
+  midW: 0, midH: 0, midData: null,
 };
 const video = $('video');
 const offCanvas = document.createElement('canvas');
 const offCtx = offCanvas.getContext('2d', {willReadFrequently:true});
+/* средний кадр: на нём работают детект грани и выборка наклеек (быстро на телефоне) */
+const midCanvas = document.createElement('canvas');
+const midCtx = midCanvas.getContext('2d', {willReadFrequently:true});
 const SCAN_ORDER = ['F','R','B','L','U','D'];
 const SCAN_INSTR = {
   F:'Держите кубик ровно: одна грань смотрит на вас, верх — сверху. Покажите камере эту ПЕРЕДНЮЮ грань целиком в рамке.',
@@ -1526,6 +1828,7 @@ function stopCam(silent){
   $('liveCard').style.display = 'none';
   $('btnCamFlip').style.display = 'none';
   $('btnScanStart').disabled = true;
+  cam.quadSm = null; cam.quadMiss = 0; cam.quadFound = false;
   setCamStatus('Камера выключена', 'idle');
   $('stageCamStatus').className = 'camstat';
   if(!silent) showMsg($('camMsg'), 'Камера выключена.', '');
@@ -1539,6 +1842,8 @@ function updateGuideSize(){
   const r = box.getBoundingClientRect();
   const side = cam.guideFrac * Math.min(r.width, r.height);
   g.style.width = side + 'px'; g.style.height = side + 'px';
+  const ov = $('quadOv');
+  if(ov){ ov.width = Math.max(1, Math.round(r.width)); ov.height = Math.max(1, Math.round(r.height)); }
 }
 window.addEventListener('resize', updateGuideSize);
 
@@ -1565,35 +1870,93 @@ function guideInVideoPx(){
   const gy = video.videoHeight/2 - side/2;
   return {gx, gy, side};
 }
-function sampleGridRGB(){
-  const {gx, gy, side} = guideInVideoPx();
-  const cell = side/3, out = [];
-  for(let r=0;r<3;r++) for(let c=0;c<3;c++){
-    const cxp = gx + (c+0.5)*cell, cyp = gy + (r+0.5)*cell;
-    const hw = Math.max(2, Math.round(cell*0.22));
-    const x0 = Math.max(0, Math.min(offCanvas.width-1-2*hw, Math.round(cxp-hw)));
-    const y0 = Math.max(0, Math.min(offCanvas.height-1-2*hw, Math.round(cyp-hw)));
-    const d = offCtx.getImageData(x0, y0, 2*hw, 2*hw).data;
-    let R=0, G=0, B=0, n=0;
-    for(let i=0;i<d.length;i+=4){ R+=d[i]; G+=d[i+1]; B+=d[i+2]; n++; }
-    out.push([R/n, G/n, B/n]);
+function prepareMidFrame(){
+  if(!offCanvas.width || !offCanvas.height) return false;
+  const mw = Math.min(480, offCanvas.width);
+  const mh = Math.max(1, Math.round(mw * offCanvas.height / offCanvas.width));
+  if(midCanvas.width !== mw || midCanvas.height !== mh){
+    midCanvas.width = mw; midCanvas.height = mh;
   }
-  return out;
+  midCtx.drawImage(offCanvas, 0, 0, mw, mh);
+  cam.midData = midCtx.getImageData(0, 0, mw, mh);
+  cam.midW = mw; cam.midH = mh;
+  return true;
+}
+function drawQuadOverlay(){
+  const ov = $('quadOv');
+  if(!ov || !ov.width) return;
+  const c = ov.getContext('2d');
+  const bw = ov.width, bh = ov.height;
+  c.clearRect(0, 0, bw, bh);
+  const g = $('guide');
+  if(cam.quadSm && cam.midW){
+    const sx = bw / cam.midW, sy = bh / cam.midH;
+    c.beginPath();
+    cam.quadSm.forEach((p, i) => {
+      const X = p[0]*sx, Y = p[1]*sy;
+      if(i) c.lineTo(X, Y); else c.moveTo(X, Y);
+    });
+    c.closePath();
+    c.strokeStyle = 'rgba(56,224,255,0.95)'; c.lineWidth = 2.5; c.stroke();
+    c.fillStyle = 'rgba(56,224,255,0.07)'; c.fill();
+    if(g) g.style.borderColor = '#38e0ff';
+  } else if(g) g.style.borderColor = '#4ade80';
+}
+function sampleGridRGB(){
+  if(!prepareMidFrame()) return Array.from({length:9}, () => [0,0,0]);
+  const W = cam.midW, H = cam.midH, data = cam.midData.data;
+  const {gx, gy, side} = guideInVideoPx();
+  const k = W / video.videoWidth;
+  const guide = {x: gx * k, y: gy * k, side: side * k};
+  // ИИ-детект грани кубика в кадре; углы сглаживаем по времени (EMA)
+  let quad = null;
+  try{ quad = detectFaceQuad(grayFromData(data, W, H), W, H, guide); }catch(e){ quad = null; }
+  if(quad){
+    if(cam.quadSm){
+      const a = 0.45;
+      cam.quadSm = cam.quadSm.map((p, i) => [p[0] + (quad[i][0]-p[0])*a, p[1] + (quad[i][1]-p[1])*a]);
+    } else cam.quadSm = quad;
+    cam.quadMiss = 0; cam.quadFound = true;
+  } else {
+    cam.quadMiss++;
+    cam.quadFound = !!cam.quadSm && cam.quadMiss <= 4;
+    if(cam.quadMiss > 8) cam.quadSm = null;
+  }
+  drawQuadOverlay();
+  if(cam.quadSm){
+    const Hm = homographyQuadToImg(cam.quadSm);
+    if(Hm) return sampleWarpedGrid(data, W, H, Hm);
+  }
+  return sampleRectGrid(data, W, H, guide.x, guide.y, guide.side);
+}
+/* Обучает нейросеть цветов по измеренным центрам (этапы обоих путей калибровки) */
+function trainNeuralClassifier(){
+  if(!cam.refsRGB) return;
+  try{ cam.mlp = trainColorMLP(cam.refsRGB, FACES6); }
+  catch(e){ cam.mlp = null; }
 }
 function classifySamples(rgb, wb){
   const out = [], confs = [];
   for(let i=0;i<9;i++){
     let s = rgb[i];
     if(wb) s = [s[0]*wb[0], s[1]*wb[1], s[2]*wb[2]];
-    const lab = rgb2lab(s);
-    let best = null, bd = 1e9, sd = 1e9;
-    for(const k in cam.refsLab){
-      const d = labDist(lab, cam.refsLab[k]);
-      if(d < bd){ sd = bd; bd = d; best = k; }
-      else if(d < sd) sd = d;
+    if(cam.mlp){
+      // нейросеть: вероятность класса → язык существующих порогов уверенности
+      const p = cam.mlp.predict(s);
+      const ok = p.prob >= 0.55 && p.margin >= 0.06;
+      out.push(ok ? p.cls : null);
+      confs.push(p.conf);
+    } else {
+      const lab = rgb2lab(s);
+      let best = null, bd = 1e9, sd = 1e9;
+      for(const k in cam.refsLab){
+        const d = labDist(lab, cam.refsLab[k]);
+        if(d < bd){ sd = bd; bd = d; best = k; }
+        else if(d < sd) sd = d;
+      }
+      if(best && bd < CLASS_MAX_DE && (sd - bd) > CLASS_MIN_MARGIN){ out.push(best); confs.push(bd); }
+      else { out.push(null); confs.push(bd); }
     }
-    if(best && bd < CLASS_MAX_DE && (sd - bd) > CLASS_MIN_MARGIN){ out.push(best); confs.push(bd); }
-    else { out.push(null); confs.push(bd); }
   }
   return {cls: out, confs};
 }
@@ -1665,7 +2028,7 @@ function camTick(){
   const centerOk = res.cls[4] !== null && res.confs[4] < 42;
   const readable = res.cls.filter(Boolean).length;
   if(!centerOk || readable < 6){
-    setCamStatus('Не вижу кубик — поднеси переднюю грань в рамке', 'warn');
+    setCamStatus('Не вижу кубик — покажите грань целиком (голубой контур = найденная грань)', 'warn');
     cam.steadyKey = ''; cam.pending = null; cam.pendingN = 0;
     return;
   }
@@ -1963,6 +2326,7 @@ function finishScanCapture(){
   for(let a=0;a<6;a++) for(let b=a+1;b<6;b++){
     if(labDist(cam.refsLab[FACES6[a]], cam.refsLab[FACES6[b]]) < 12) dup = true;
   }
+  trainNeuralClassifier();
   cam.phase = 'scanned';
   cam.scanStep = 5;
   renderScanDots();
@@ -1975,7 +2339,7 @@ function finishScanCapture(){
   if(dup){
     $('scanInstr').textContent = '⚠ Два центра оказались почти одного цвета — распознавание будет путаться. Проверьте, все ли грани показаны правильно, и при разном свете переснимите проблемные.';
   } else {
-    $('scanInstr').textContent = 'Все 6 граней сняты. Проверьте количества цветов (должно быть по 9) и нажмите «Готово — проверить наклейки»: программа заполнит развёртку, где можно поправить любой цвет кликом.';
+    $('scanInstr').textContent = 'Все 6 граней сняты, нейросеть цветов обучена на ваших цветах при вашем свете. Проверьте количества (должно быть по 9) и нажмите «Готово — проверить наклейки»: если где-то ошиблась — там можно поправить цвет кликом.';
   }
   setCamStatus('Сканирование завершено — проверьте наклейки', 'ok');
 }
@@ -2005,6 +2369,7 @@ $('btnStartTrack').addEventListener('click', () => {
       cam.refsRGB[f] = hexRgb(FACE_COLORS[f]);
       cam.refsLab[f] = rgb2lab(hexRgb(FACE_COLORS[f]));
     }
+    trainNeuralClassifier();
     showMsg($('camMsg'), 'Эталоны цветов взяты из стандартной палитры — лучше сначала отсканировать кубик при вашем освещении.', 'warn');
   }
   const v = validateState(app.state);
