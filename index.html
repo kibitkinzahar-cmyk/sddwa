@@ -2,8 +2,16 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e1117">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Кубик">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>Кубик Рубика — симулятор с камерой</title>
 <style>
   :root{
@@ -15,7 +23,11 @@
   body{
     background:var(--bg); color:var(--txt);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,Arial,sans-serif;
-    font-size:14px; min-height:100vh; display:flex; flex-direction:column;
+    font-size:14px; min-height:100vh; min-height:100dvh; display:flex; flex-direction:column;
+    -webkit-tap-highlight-color:transparent; -webkit-text-size-adjust:100%;
+    overscroll-behavior:none;
+    padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom);
+    padding-left:env(safe-area-inset-left); padding-right:env(safe-area-inset-right);
   }
   header{padding:12px 18px 8px; display:flex; align-items:baseline; gap:14px; flex-wrap:wrap}
   header h1{font-size:19px; margin:0; font-weight:700}
@@ -97,6 +109,8 @@
   /* камера */
   #camBox{position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:12px; overflow:hidden; border:1px solid var(--line)}
   #camBox video{position:absolute; inset:0; width:100%; height:100%; object-fit:fill; display:block}
+  #camBox.mirror video{transform:scaleX(-1)}
+  #camBox.full{position:fixed; inset:0; width:100%; height:100%; z-index:999; border-radius:0; border:none; max-width:none}
   #guide{
     position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); border:2px solid #4ade80;
     box-shadow:0 0 0 9999px rgba(5,8,14,.45); pointer-events:none; border-radius:4px;
@@ -126,10 +140,30 @@
   details.help summary{cursor:pointer; color:var(--txt); font-weight:600; font-size:13px}
   details.help li{margin:4px 0}
   kbd{background:#0f131c; border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; padding:1px 5px; font-size:11px; font-family:ui-monospace,Menlo,monospace}
+  /* ---------- телефоны и планшеты ---------- */
   @media (max-width:940px){
-    main{grid-template-columns:1fr; }
-    .stage{min-height:54vh}
-    aside{overflow:visible}
+    main{display:flex; flex-direction:column; padding:4px 10px 12px; gap:10px}
+    header{padding:10px 14px 4px}
+    header h1{font-size:17px}
+    header .sub{font-size:12px}
+    .stage{
+      position:sticky; top:6px; z-index:5; flex:none;
+      height:42vh; height:42dvh; min-height:300px;
+      box-shadow:0 8px 24px rgba(0,0,0,.45);
+    }
+    aside{overflow:visible; padding-right:0}
+    .tab{padding:13px 10px; font-size:15px}
+    .btn{min-height:44px; padding:10px 14px; font-size:14px}
+    .btn.small{min-height:38px}
+    .moves .btn,.moves2 .btn{min-height:46px; font-size:15px}
+    input[type=text]{font-size:16px; min-height:44px}
+    select{min-height:44px; font-size:15px}
+    input[type=range]{min-height:44px}
+    .hint{font-size:11.5px; bottom:6px}
+    .card{padding:12px}
+    .sw{width:40px; height:40px}
+    #net{width:100% !important; height:auto !important; max-width:400px}
+    #camBox{max-width:520px; margin-left:auto; margin-right:auto}
   }
 </style>
 </head>
@@ -137,7 +171,7 @@
 
 <header>
   <h1>🎲 Кубик Рубика — симулятор</h1>
-  <span class="sub">задайте, как сейчас собран кубик, и крутите его — мышью или настоящим кубиком через камеру</span>
+  <span class="sub">задайте, как сейчас собран кубик, и крутите его — пальцем, мышью или настоящим кубиком через камеру</span>
 </header>
 
 <main>
@@ -146,7 +180,7 @@
     <div class="badge" id="stageSolved">✓ Кубик собран</div>
     <div class="camstat" id="stageCamStatus"></div>
     <div class="hint">
-      фон — вращать кубик целиком · наклейку — крутить слой прямо под курсором · колесо — масштаб · клавиши <kbd>R</kbd><kbd>L</kbd><kbd>U</kbd><kbd>D</kbd><kbd>F</kbd><kbd>B</kbd> (<kbd>Shift</kbd> — обратный, <kbd>Alt</kbd> — двойной)
+      тяните наклейку — крутить слой · тяните фон — вращать кубик · щипок или колесо — масштаб · двойной тап — сброс вида
     </div>
   </section>
 
@@ -211,7 +245,8 @@
         <h2>Камера</h2>
         <div class="row">
           <button class="btn primary" id="btnCamToggle">Включить камеру</button>
-          <button class="btn" id="btnCamFlip" style="display:none">Сменить камеру</button>
+          <button class="btn" id="btnCamFlip" style="display:none">🔄 Сменить</button>
+          <button class="btn" id="btnCamFs" style="display:none">⛶ Во весь экран</button>
         </div>
         <div id="camBox" style="margin-top:10px; display:none">
           <video id="video" autoplay playsinline muted></video>
@@ -905,7 +940,7 @@ const netCanvas = $('net'), netCtx = netCanvas.getContext('2d');
 const stage = $('stage');
 
 /* --------------------------------------------------------------- развёртка */
-const NET_CELL_PX = 21, NET_PAD = 8;
+const NET_CELL_PX = 28, NET_PAD = 8;
 function setupNetCanvas(){
   const w = 12*NET_CELL_PX + 2*NET_PAD, h = 9*NET_CELL_PX + 2*NET_PAD;
   netCanvas.width = w * 2; netCanvas.height = h * 2;
@@ -1102,7 +1137,27 @@ function canvasPoint(e){
   const r = canvas.getBoundingClientRect();
   return [e.clientX - r.left, e.clientY - r.top];
 }
+/* щипковый зум и двойной тап (тач на телефоне) */
+const activePointers = new Map();
+let pinch = null;          // {d0, cam0}
+let lastTap = null;        // {t, x, y}
+function resetView(){ app.view.yaw = -0.62; app.view.pitch = 0.42; app.camDist = CAM_DIST_DEFAULT; }
+function cancelLayerDragBack(){
+  const d = app.drag;
+  if(d && d.type === 'layer' && Math.abs(d.angleAxis) > 0.001 && !app.anim){
+    startAnim({axis:d.axis, layers:[d.layer], from:d.angleAxis, to:0, angle:d.angleAxis,
+      t0:performance.now(), dur:130, commit:null, record:false});
+  }
+  app.drag = null;
+}
 canvas.addEventListener('pointerdown', e => {
+  activePointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if(activePointers.size === 2){
+    const pts = Array.from(activePointers.values());
+    pinch = {d0: Math.max(10, Math.hypot(pts[0][0]-pts[1][0], pts[0][1]-pts[1][1])), cam0: app.camDist};
+    cancelLayerDragBack();
+    return;
+  }
   if(e.button !== 0 && e.button !== 2) return;
   canvas.setPointerCapture(e.pointerId);
   const [px, py] = canvasPoint(e);
@@ -1120,21 +1175,28 @@ canvas.addEventListener('pointerdown', e => {
     const s1 = proj.project(g), s2 = proj.project(g2);
     const S = [s2[0]-s1[0], s2[1]-s1[1]];
     app.drag = {
-      type:'layer', startX:px, startY:py, moved:false,
+      type:'layer', startX:px, startY:py, moved:false, t0:performance.now(),
       axis:axisLetter, layer:hit.cubie.pos[ai],
       S, angleAxis:0
     };
     canvas.style.cursor = 'grabbing';
   } else {
-    app.drag = {type:'orbit', lastX:px, lastY:py};
+    app.drag = {type:'orbit', lastX:px, lastY:py, startX:px, startY:py, t0:performance.now()};
     canvas.style.cursor = 'grabbing';
   }
 });
 canvas.addEventListener('pointermove', e => {
+  if(activePointers.has(e.pointerId)) activePointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if(pinch && activePointers.size >= 2){
+    const pts = Array.from(activePointers.values());
+    const dist = Math.max(10, Math.hypot(pts[0][0]-pts[1][0], pts[0][1]-pts[1][1]));
+    app.camDist = Math.max(4.2, Math.min(13, pinch.cam0 * pinch.d0 / dist));
+    return;
+  }
   const [px, py] = canvasPoint(e);
   const d = app.drag;
   if(!d){
-    if(!app.anim){
+    if(!app.anim && e.pointerType !== 'touch'){
       const hit = pickSticker(app.state, app.view, px, py, app.W, app.H, app.camDist);
       app.hover = hit;
       canvas.style.cursor = hit ? 'pointer' : 'grab';
@@ -1158,9 +1220,24 @@ canvas.addEventListener('pointermove', e => {
   }
 });
 canvas.addEventListener('pointerup', e => {
+  activePointers.delete(e.pointerId);
+  if(pinch){
+    if(activePointers.size < 2){ pinch = null; app.drag = null; }
+    return;
+  }
   const d = app.drag;
   app.drag = null;
   canvas.style.cursor = 'grab';
+  // двойной тап/клик — сброс вида
+  if(d && d.t0 && performance.now() - d.t0 < 450){
+    const [px, py] = canvasPoint(e);
+    if(Math.hypot(px - d.startX, py - d.startY) < 12){
+      const now = performance.now();
+      if(lastTap && now - lastTap.t < 380 && Math.hypot(px-lastTap.x, py-lastTap.y) < 48){
+        resetView(); lastTap = null;
+      } else lastTap = {t:now, x:px, y:py};
+    }
+  }
   if(!d || d.type !== 'layer') return;
   const ang = d.angleAxis;
   const quarter = Math.PI / 2;
@@ -1180,7 +1257,12 @@ canvas.addEventListener('pointerup', e => {
     t0:performance.now(), dur:170, commit, record:true, source:'manual'
   });
 });
-canvas.addEventListener('pointercancel', () => { app.drag = null; canvas.style.cursor = 'grab'; });
+canvas.addEventListener('pointercancel', e => {
+  activePointers.delete(e.pointerId);
+  if(activePointers.size < 2) pinch = null;
+  app.drag = null; canvas.style.cursor = 'grab';
+});
+canvas.addEventListener('dblclick', () => resetView());
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
@@ -1255,7 +1337,8 @@ function applyScramble(asSet){
 netCanvas.addEventListener('click', e => {
   if(app.anim || app.queue.length){ flashSimMsg('Дождитесь окончания анимации', 'warn'); return; }
   const r = netCanvas.getBoundingClientRect();
-  const x = (e.clientX - r.left), y = (e.clientY - r.top);
+  const sx = (12*NET_CELL_PX + 2*NET_PAD) / r.width, sy = (9*NET_CELL_PX + 2*NET_PAD) / r.height;
+  const x = (e.clientX - r.left) * sx, y = (e.clientY - r.top) * sy;
   const col = Math.floor((x - NET_PAD) / NET_CELL_PX);
   const row = Math.floor((y - NET_PAD) / NET_CELL_PX);
   const cl = NET_BY_KEY[col + ',' + row];
@@ -1292,7 +1375,7 @@ $('speedRange').addEventListener('input', e => {
   app.speed = parseFloat(e.target.value);
   $('speedVal').textContent = app.speed.toFixed(1) + '×';
 });
-$('btnResetView').addEventListener('click', () => { app.view.yaw = -0.62; app.view.pitch = 0.42; app.camDist = CAM_DIST_DEFAULT; });
+$('btnResetView').addEventListener('click', resetView);
 $('btnResetColors').addEventListener('click', () => {
   Object.assign(FACE_COLORS, STD_COLORS);
   buildPalette(); drawNetUI();
@@ -1314,7 +1397,7 @@ if(typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(sta
    ЧАСТЬ 5 — КАМЕРА: сканирование и отслеживание настоящего кубика
    ============================================================================ */
 const cam = {
-  stream: null, facing: 'user', on: false,
+  stream: null, facing: (window.matchMedia && matchMedia('(pointer:coarse)').matches) ? 'environment' : 'user', on: false,
   phase: 'off',            // off | scan | scanned | track
   scanStep: -1,            // 0..5
   rawFaces: [null,null,null,null,null,null],
@@ -1354,9 +1437,41 @@ function setCamStatus(text, cls){
 function camFail(msg){
   showMsg($('camMsg'), msg, 'err');
 }
+function updateFlipLabel(){
+  $('btnCamFlip').textContent = cam.facing === 'user'
+    ? '🔄 Фронтальная — сменить' : '🔄 Тыльная — сменить';
+}
+/* на телефоне экран не должен гаснуть во время сканирования/отслеживания */
+let wakeLock = null;
+async function setWakeLock(on){
+  try{
+    if(on && document.visibilityState === 'visible' && navigator.wakeLock && !wakeLock){
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if(!on && wakeLock){ await wakeLock.release(); wakeLock = null; }
+  }catch(e){ /* не критично */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if(cam.on && document.visibilityState === 'visible') setWakeLock(true);
+});
+$('btnCamFs').addEventListener('click', async () => {
+  const box = $('camBox');
+  if(box.classList.contains('full') || document.fullscreenElement){
+    box.classList.remove('full');
+    if(document.fullscreenElement){ try{ await document.exitFullscreen(); }catch(e){} }
+  } else {
+    try{
+      if(box.requestFullscreen) await box.requestFullscreen();
+      else box.classList.add('full');
+    }catch(e){ box.classList.add('full'); }
+  }
+  setTimeout(updateGuideSize, 80);
+});
+document.addEventListener('fullscreenchange', () => setTimeout(updateGuideSize, 80));
 $('btnCamToggle').addEventListener('click', () => cam.on ? stopCam() : startCam());
 $('btnCamFlip').addEventListener('click', () => {
   cam.facing = cam.facing === 'user' ? 'environment' : 'user';
+  updateFlipLabel();
   if(cam.on){ stopCam(true); startCam(); }
 });
 async function startCam(){
@@ -1379,7 +1494,11 @@ async function startCam(){
   cam.phase = 'scanned' === cam.phase ? 'scanned' : 'scan';
   $('btnCamToggle').textContent = 'Выключить камеру';
   $('btnCamFlip').style.display = '';
+  updateFlipLabel();
+  $('btnCamFs').style.display = '';
   $('camBox').style.display = '';
+  $('camBox').classList.toggle('mirror', cam.facing === 'user');
+  setWakeLock(true);
   $('guideRow').style.display = '';
   $('liveCard').style.display = '';
   $('btnScanStart').disabled = false;
@@ -1398,6 +1517,10 @@ function stopCam(silent){
   cam.stream = null; cam.on = false; cam.phase = 'off';
   video.srcObject = null;
   $('btnCamToggle').textContent = 'Включить камеру';
+  $('btnCamFs').style.display = 'none';
+  $('camBox').classList.remove('mirror', 'full');
+  if(document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  setWakeLock(false);
   $('camBox').style.display = 'none';
   $('guideRow').style.display = 'none';
   $('liveCard').style.display = 'none';
@@ -1913,6 +2036,10 @@ function init(){
   updateLiveGridUI(null, null);
   updateExpGridUI();
   requestAnimationFrame(tick);
+}
+/* PWA: установка на домашний экран телефона (работает на https/localhost) */
+if('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')){
+  navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 init();
 })();
