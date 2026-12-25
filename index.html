@@ -1,0 +1,1921 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<title>Кубик Рубика — симулятор с камерой</title>
+<style>
+  :root{
+    --bg:#0e1117; --card:#161b26; --card2:#1b2130; --line:#242c3d;
+    --txt:#e7ebf3; --mut:#93a0b4; --acc:#4f7cff; --ok:#3fce7a; --warn:#f5b83d; --err:#f47171;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,Arial,sans-serif;
+    font-size:14px; min-height:100vh; display:flex; flex-direction:column;
+  }
+  header{padding:12px 18px 8px; display:flex; align-items:baseline; gap:14px; flex-wrap:wrap}
+  header h1{font-size:19px; margin:0; font-weight:700}
+  header .sub{color:var(--mut); font-size:13px}
+  main{
+    flex:1; display:grid; grid-template-columns:minmax(0,1fr) 410px; gap:14px;
+    padding:6px 14px 14px; min-height:0;
+  }
+  /* ---------- левая сцена ---------- */
+  .stage{
+    position:relative; border-radius:16px; overflow:hidden; min-height:420px;
+    background:radial-gradient(120% 100% at 50% 30%, #2b3450 0%, #1a2030 55%, #12161f 100%);
+    border:1px solid var(--line);
+  }
+  #view{position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:grab}
+  .badge{
+    position:absolute; top:12px; left:12px; padding:7px 12px; border-radius:10px;
+    background:rgba(18,24,20,.85); color:var(--ok); font-weight:700; font-size:13px;
+    border:1px solid rgba(63,206,122,.5); opacity:0; pointer-events:none; transition:opacity .25s;
+  }
+  .badge.show{opacity:1}
+  .camstat{
+    position:absolute; top:12px; right:12px; padding:6px 10px; border-radius:10px; font-size:12px;
+    background:rgba(14,17,23,.8); border:1px solid var(--line); color:var(--mut); display:none; max-width:60%;
+  }
+  .camstat.show{display:block}
+  .camstat.ok{color:var(--ok)} .camstat.warn{color:var(--warn)} .camstat.err{color:var(--err)}
+  .hint{
+    position:absolute; left:12px; right:12px; bottom:10px; color:var(--mut); font-size:12px;
+    text-align:center; pointer-events:none; text-shadow:0 1px 2px rgba(0,0,0,.6);
+  }
+  /* ---------- правая панель ---------- */
+  aside{display:flex; flex-direction:column; gap:10px; overflow-y:auto; min-height:0; padding-right:2px}
+  .tabs{display:flex; gap:8px}
+  .tab{
+    flex:1; padding:10px; border-radius:12px; border:1px solid var(--line); background:var(--card);
+    color:var(--mut); font-size:14px; font-weight:600; cursor:pointer;
+  }
+  .tab.active{background:var(--acc); border-color:var(--acc); color:#fff}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 14px}
+  .card h2{
+    margin:0 0 10px; font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--mut); font-weight:700;
+  }
+  .row{display:flex; gap:8px; flex-wrap:wrap; align-items:center}
+  .btn{
+    background:var(--card2); border:1px solid var(--line); color:var(--txt); border-radius:10px;
+    padding:8px 12px; font-size:13px; cursor:pointer; font-weight:600;
+  }
+  .btn:hover{background:#242e44}
+  .btn:disabled{opacity:.45; cursor:default}
+  .btn.primary{background:var(--acc); border-color:var(--acc); color:#fff}
+  .btn.primary:hover{background:#6288ff}
+  .btn.small{padding:6px 9px; font-size:12px}
+  .btn.danger{border-color:rgba(244,113,113,.5); color:var(--err)}
+  input[type=text]{
+    flex:1; min-width:120px; background:#0f131c; border:1px solid var(--line); color:var(--txt);
+    border-radius:10px; padding:9px 10px; font-size:14px; font-family:ui-monospace,Menlo,Consolas,monospace;
+  }
+  input[type=text]:focus{outline:none; border-color:var(--acc)}
+  select{background:#0f131c; border:1px solid var(--line); color:var(--txt); border-radius:10px; padding:8px; font-size:13px}
+  input[type=range]{accent-color:var(--acc)}
+  .msg{font-size:12.5px; margin-top:8px; min-height:16px; color:var(--mut)}
+  .msg.err{color:var(--err)} .msg.ok{color:var(--ok)} .msg.warn{color:var(--warn)}
+  .moves{display:grid; grid-template-columns:repeat(6,1fr); gap:6px}
+  .moves2{display:grid; grid-template-columns:repeat(9,1fr); gap:6px; margin-top:6px}
+  .log{
+    margin-top:10px; max-height:74px; overflow-y:auto; background:#0f131c; border:1px solid var(--line);
+    border-radius:10px; padding:8px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13px; line-height:1.7;
+  }
+  .log .m{display:inline-block; background:#1d2434; border-radius:6px; padding:0 6px; margin:1px 2px}
+  .log .m.cam{background:#14301f; color:var(--ok); border:1px solid rgba(63,206,122,.35)}
+  .muted{color:var(--mut); font-size:12.5px; line-height:1.45}
+  /* наклейки */
+  #net{display:block; background:#0f131c; border:1px solid var(--line); border-radius:12px; cursor:pointer; max-width:100%}
+  #scanMini{display:block; background:#0f131c; border:1px solid var(--line); border-radius:10px}
+  #palette{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap}
+  .sw{width:34px; height:34px; border-radius:9px; border:2px solid rgba(0,0,0,.4); cursor:pointer; font-weight:800; color:rgba(0,0,0,.65); font-size:12px}
+  .sw.sel{outline:3px solid #fff; outline-offset:1px}
+  /* камера */
+  #camBox{position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:12px; overflow:hidden; border:1px solid var(--line)}
+  #camBox video{position:absolute; inset:0; width:100%; height:100%; object-fit:fill; display:block}
+  #guide{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); border:2px solid #4ade80;
+    box-shadow:0 0 0 9999px rgba(5,8,14,.45); pointer-events:none; border-radius:4px;
+    background-image:
+      linear-gradient(to right, transparent calc(33.33% - 1px), rgba(255,255,255,.5) calc(33.33% - 1px), rgba(255,255,255,.5) calc(33.33% + 1px), transparent calc(33.33% + 1px)),
+      linear-gradient(to right, transparent calc(66.66% - 1px), rgba(255,255,255,.5) calc(66.66% - 1px), rgba(255,255,255,.5) calc(66.66% + 1px), transparent calc(66.66% + 1px)),
+      linear-gradient(to bottom, transparent calc(33.33% - 1px), rgba(255,255,255,.5) calc(33.33% - 1px), rgba(255,255,255,.5) calc(33.33% + 1px), transparent calc(33.33% + 1px)),
+      linear-gradient(to bottom, transparent calc(66.66% - 1px), rgba(255,255,255,.5) calc(66.66% - 1px), rgba(255,255,255,.5) calc(66.66% + 1px), transparent calc(66.66% + 1px));
+  }
+  .g3{display:grid; grid-template-columns:repeat(3,30px); gap:4px}
+  .g3 div{width:30px; height:30px; border-radius:6px; border:1px solid rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:800; color:rgba(0,0,0,.6)}
+  .glabel{font-size:11px; color:var(--mut); margin:0 0 4px}
+  .camgrids{display:flex; gap:18px; margin-top:10px; flex-wrap:wrap}
+  .status{font-size:13px; font-weight:600; margin-top:10px; min-height:18px}
+  .status.ok{color:var(--ok)} .status.warn{color:var(--warn)} .status.err{color:var(--err)} .status.idle{color:var(--mut)}
+  .counts{display:flex; gap:10px; flex-wrap:wrap; margin-top:10px}
+  .cnt{display:flex; align-items:center; gap:6px; background:#0f131c; border:1px solid var(--line); padding:4px 8px; border-radius:8px; font-size:12.5px}
+  .cnt i{width:14px; height:14px; border-radius:4px; display:inline-block; border:1px solid rgba(0,0,0,.5)}
+  .cnt.bad{border-color:var(--err); color:var(--err)} .cnt.good{border-color:rgba(63,206,122,.5)}
+  .instr{background:#101623; border:1px solid #2a3550; border-radius:10px; padding:10px 12px; font-size:13.5px; line-height:1.5}
+  .corr{margin-top:10px; padding:10px; border-radius:10px; background:#241d0f; border:1px solid rgba(245,184,61,.5); display:none}
+  .corr.show{display:block}
+  .stepdots{display:flex; gap:6px; margin:8px 0}
+  .stepdots i{width:26px; height:8px; border-radius:4px; background:#242c3d}
+  .stepdots i.done{background:var(--ok)} .stepdots i.cur{background:var(--warn)}
+  details.help{font-size:12.5px; color:var(--mut); line-height:1.5}
+  details.help summary{cursor:pointer; color:var(--txt); font-weight:600; font-size:13px}
+  details.help li{margin:4px 0}
+  kbd{background:#0f131c; border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; padding:1px 5px; font-size:11px; font-family:ui-monospace,Menlo,monospace}
+  @media (max-width:940px){
+    main{grid-template-columns:1fr; }
+    .stage{min-height:54vh}
+    aside{overflow:visible}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎲 Кубик Рубика — симулятор</h1>
+  <span class="sub">задайте, как сейчас собран кубик, и крутите его — мышью или настоящим кубиком через камеру</span>
+</header>
+
+<main>
+  <section class="stage" id="stage">
+    <canvas id="view"></canvas>
+    <div class="badge" id="stageSolved">✓ Кубик собран</div>
+    <div class="camstat" id="stageCamStatus"></div>
+    <div class="hint">
+      фон — вращать кубик целиком · наклейку — крутить слой прямо под курсором · колесо — масштаб · клавиши <kbd>R</kbd><kbd>L</kbd><kbd>U</kbd><kbd>D</kbd><kbd>F</kbd><kbd>B</kbd> (<kbd>Shift</kbd> — обратный, <kbd>Alt</kbd> — двойной)
+    </div>
+  </section>
+
+  <aside>
+    <div class="tabs">
+      <button class="tab active" id="tabSim">Симуляция</button>
+      <button class="tab" id="tabCam">📷 Камера</button>
+    </div>
+
+    <!-- ============ СИМУЛЯЦИЯ ============ -->
+    <div id="panelSim">
+      <div class="card">
+        <h2>Как сейчас собран кубик</h2>
+        <div class="row">
+          <input type="text" id="scrambleInput" placeholder="например: R U R' F2 D L2 …" spellcheck="false">
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn primary" id="btnApplySet" title="Считает, что кубик собран этим скрамблом из собранного состояния">Установить от собранного</button>
+          <button class="btn" id="btnApplyAdd" title="Добавит ходы к текущему состоянию">Добавить к текущему</button>
+          <button class="btn" id="btnRandom">Случайный</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn" id="btnUndo">↩ Отменить</button>
+          <button class="btn" id="btnRedo">↪ Вернуть</button>
+          <button class="btn danger" id="btnReset">Сброс</button>
+        </div>
+        <div class="msg" id="simMsg"></div>
+      </div>
+
+      <div class="card">
+        <h2>Наклейки — задать положение вручную</h2>
+        <canvas id="net" width="272" height="206"></canvas>
+        <div id="palette"></div>
+        <div class="msg" id="netStatus"></div>
+        <div class="muted" style="margin-top:6px">Выберите цвет и кликайте по наклейкам развёртки — так можно точно повторить ваш кубик. Подсветка красным отмечает ошибки, если такое состояние невозможно у настоящего кубика.</div>
+      </div>
+
+      <div class="card">
+        <h2>Ходы</h2>
+        <div class="moves" id="moveMain"></div>
+        <div class="moves2" id="moveSpecial"></div>
+        <div class="log" id="log"><span class="muted">Журнал ходов пуст</span></div>
+      </div>
+
+      <div class="card">
+        <h2>Настройки</h2>
+        <div class="row">
+          <span class="muted">Скорость анимации</span>
+          <input type="range" id="speedRange" min="0.4" max="2.5" step="0.1" value="1" style="flex:1">
+          <span class="muted" id="speedVal">1×</span>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn small" id="btnResetView">Сбросить вид</button>
+          <button class="btn small" id="btnResetColors">Стандартные цвета</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ КАМЕРА ============ -->
+    <div id="panelCam" style="display:none">
+      <div class="card">
+        <h2>Камера</h2>
+        <div class="row">
+          <button class="btn primary" id="btnCamToggle">Включить камеру</button>
+          <button class="btn" id="btnCamFlip" style="display:none">Сменить камеру</button>
+        </div>
+        <div id="camBox" style="margin-top:10px; display:none">
+          <video id="video" autoplay playsinline muted></video>
+          <div id="guide"></div>
+        </div>
+        <div class="row" style="margin-top:8px; display:none" id="guideRow">
+          <span class="muted">Размер рамки</span>
+          <input type="range" id="guideSize" min="25" max="90" value="58" style="flex:1">
+        </div>
+        <div class="msg" id="camMsg"></div>
+      </div>
+
+      <div class="card" id="liveCard" style="display:none">
+        <h2>Что видит программа</h2>
+        <div class="camgrids">
+          <div><p class="glabel">Камера сейчас</p><div class="g3" id="liveGrid"></div></div>
+          <div><p class="glabel">Ожидается (передняя грань)</p><div class="g3" id="expGrid"></div></div>
+        </div>
+        <div class="status idle" id="camStatus">Камера выключена</div>
+        <div class="row" style="margin-top:8px">
+          <span class="muted" id="frontInd"></span>
+        </div>
+        <div class="corr" id="corrBar">
+          <div class="muted" id="corrText" style="color:var(--warn)"></div>
+          <div class="row" id="corrBtns" style="margin-top:8px"></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn" id="btnStartTrack">▶ Начать отслеживание</button>
+          <button class="btn" id="btnPauseTrack" style="display:none">⏸ Пауза</button>
+          <button class="btn" id="btnUndoCam" style="display:none">↩ Отменить ход камеры</button>
+        </div>
+      </div>
+
+      <div class="card" id="scanCard">
+        <h2>1. Сканирование — «как сейчас собран кубик»</h2>
+        <div class="instr" id="scanInstr">Включите камеру, затем нажмите «Начать сканирование». Программа по очереди попросит показать все 6 граней и считает цвета наклеек.</div>
+        <div class="stepdots" id="scanDots"></div>
+        <div class="camgrids" style="align-items:flex-start">
+          <div><p class="glabel">Какую грань показать</p><canvas id="scanMini" width="180" height="136"></canvas></div>
+          <div><p class="glabel">Снятая грань</p><div class="g3" id="scanPreview"></div></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="btnScanStart" disabled>Начать сканирование</button>
+          <button class="btn" id="btnCapture" style="display:none">📸 Снять грань</button>
+          <button class="btn" id="btnRecapture" style="display:none">Переснять</button>
+        </div>
+        <div class="counts" id="scanCounts"></div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="btnReview" style="display:none">✓ Готово — проверить наклейки</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Как это работает и ограничения</h2>
+        <details class="help" open>
+          <summary>Инструкция</summary>
+          <ol style="padding-left:18px; margin:8px 0">
+            <li><b>Отсканируйте кубик</b> (или задайте состояние вручную во вкладке «Симуляция»). Следуйте подсказкам, показывая грани в рамку при ровном свете.</li>
+            <li><b>Нажмите «Начать отслеживание»</b> и держите кубик так, чтобы передняя грань целиком была в рамке, грани — параллельно экрану.</li>
+            <li><b>Крутите грани плавно</b>, не закрывая переднюю грань рукой. Каждый распознанный ход сразу повторяется на 3D-кубике слева.</li>
+            <li><b>Повернёте кубик целиком в руке</b> (на 90°) — кубик на экране повернётся так же.</li>
+          </ol>
+          <b>Честные ограничения:</b>
+          <ul style="padding-left:18px; margin:6px 0">
+            <li>Нужно ровное, яркое освещение без бликов. Автоматическая экспозиция камеры может сбивать цвета — настройте свет.</li>
+            <li>Программа видит только <b>переднюю грань</b>. Поворот дальней грани (<kbd>B</kbd>) с этой стороны невидим — сделайте его кнопкой ходов или поверните кубик целиком.</li>
+            <li>Поворот передней грани (<kbd>F</kbd>) и поворот всего кубика (<kbd>z</kbd>) выглядят спереди одинаково — программа по умолчанию считает, что вы крутили грань, но всегда предложит кнопку исправления.</li>
+            <li>Распознавание построено на чистом цвете, без нейросетей: возможны ошибки. Любой ход можно отменить, а состояние — поправить в редакторе наклеек.</li>
+            <li>Если камера не открывается (например, внутри предпросмотра Arena) — откройте страницу в отдельной вкладке браузера по https или через localhost; в этом случае ручной режим симуляции продолжит работать.</li>
+          </ul>
+        </details>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>
+'use strict';
+/* ============================================================================
+   ЧАСТЬ 1 — ЯДРО: математика кубика (без DOM, тестируется в Node)
+   ============================================================================ */
+/* ==== CORE BEGIN ==== */
+const AXIS_IDX = {x:0, y:1, z:2};
+const FRONT_DIR = [0,0,1];
+const FACES6 = ['U','D','F','B','R','L'];
+const DIR_OF_FACE = {U:[0,1,0], D:[0,-1,0], F:[0,0,1], B:[0,0,-1], R:[1,0,0], L:[-1,0,0]};
+const FACE_OF_DIR = {'0,1,0':'U','0,-1,0':'D','0,0,1':'F','0,0,-1':'B','1,0,0':'R','-1,0,0':'L'};
+const STD_COLORS = {U:'#f6f7f8', D:'#ffd500', F:'#009b48', B:'#0046ad', R:'#b71234', L:'#ff5800'};
+const FACE_COLORS = Object.assign({}, STD_COLORS); // может переопределиться после сканирования
+const FACE_NAMES_RU = {U:'верх', D:'низ', F:'перед', B:'зад', R:'право', L:'лево'};
+
+function rotMat(axis, ang){
+  const c = Math.cos(ang), s = Math.sin(ang);
+  if(axis==='x') return [1,0,0, 0,c,-s, 0,s,c];
+  if(axis==='y') return [c,0,s, 0,1,0, -s,0,c];
+  return [c,-s,0, s,c,0, 0,0,1];
+}
+function matMulVec(m, v){
+  return [
+    m[0]*v[0] + m[1]*v[1] + m[2]*v[2],
+    m[3]*v[0] + m[4]*v[1] + m[5]*v[2],
+    m[6]*v[0] + m[7]*v[1] + m[8]*v[2]
+  ];
+}
+function matMul(a, b){
+  const r = new Array(9);
+  for(let i=0;i<3;i++) for(let j=0;j<3;j++)
+    r[i*3+j] = a[i*3]*b[j] + a[i*3+1]*b[3+j] + a[i*3+2]*b[6+j];
+  return r;
+}
+function roundVec(v){ return [Math.round(v[0])||0, Math.round(v[1])||0, Math.round(v[2])||0]; }
+function roundMat(m){ return m.map(x => Math.round(x)||0); }
+function addv(a,b){ return [a[0]+b[0], a[1]+b[1], a[2]+b[2]]; }
+
+/* Начальное (собранное) состояние: 27 кубиков, у каждого — позиция, матрица
+   ориентации и наклейки (локальная нормаль + класс цвета). */
+function solvedState(){
+  const cubies = [];
+  for(let x=-1;x<=1;x++) for(let y=-1;y<=1;y++) for(let z=-1;z<=1;z++){
+    const pos = [x,y,z], stickers = [];
+    for(const f of FACES6){
+      const d = DIR_OF_FACE[f];
+      if(pos[0]*d[0] + pos[1]*d[1] + pos[2]*d[2] === 1) stickers.push({n:d.slice(), c:f});
+    }
+    cubies.push({pos, rot:[1,0,0, 0,1,0, 0,0,1], stickers});
+  }
+  return {cubies};
+}
+function cloneState(st){
+  return {cubies: st.cubies.map(c => ({
+    pos:c.pos.slice(), rot:c.rot.slice(),
+    stickers:c.stickers.map(s => ({n:s.n.slice(), c:s.c}))
+  }))};
+}
+
+/* Применение хода: {axis:'x', layers:[1], turns:-1} — поворот слояёв на turns*90°.
+   Матрицы остаются целочисленными — накопления ошибки нет. */
+function applyMove(state, move){
+  const Q = roundMat(rotMat(move.axis, move.turns * Math.PI/2));
+  const ai = AXIS_IDX[move.axis];
+  for(const cb of state.cubies){
+    if(!move.layers.includes(cb.pos[ai])) continue;
+    cb.pos = roundVec(matMulVec(Q, cb.pos));
+    cb.rot = roundMat(matMul(Q, cb.rot));
+  }
+}
+function inverseMove(m){ return {axis:m.axis, layers:m.layers.slice(), turns:-m.turns}; }
+
+const BASE_MOVES = {
+  R:{axis:'x', layers:[1],  turns:-1}, L:{axis:'x', layers:[-1], turns: 1},
+  U:{axis:'y', layers:[1],  turns:-1}, D:{axis:'y', layers:[-1], turns: 1},
+  F:{axis:'z', layers:[1],  turns:-1}, B:{axis:'z', layers:[-1], turns: 1},
+  M:{axis:'x', layers:[0],  turns: 1}, E:{axis:'y', layers:[0],  turns: 1}, S:{axis:'z', layers:[0], turns:-1},
+};
+const ROT_MOVES = {
+  x:{axis:'x', layers:[-1,0,1], turns:-1},
+  y:{axis:'y', layers:[-1,0,1], turns:-1},
+  z:{axis:'z', layers:[-1,0,1], turns:-1},
+};
+
+function parseMoveToken(tok){
+  const t = String(tok).trim();
+  const m = t.match(/^([RLUDFBMESrludfbxyz])([w]?)([2']?)$/);
+  if(!m) throw new Error('Непонятный ход: «'+tok+'»');
+  let base = m[1], w = m[2], suf = m[3];
+  const prime = suf.indexOf("'") >= 0, dbl = suf.indexOf('2') >= 0;
+  let mv;
+  if('xyz'.indexOf(base) >= 0){
+    mv = {axis:ROT_MOVES[base].axis, layers:ROT_MOVES[base].layers.slice(), turns:ROT_MOVES[base].turns};
+  } else {
+    if(base !== base.toUpperCase()){ w = 'w'; base = base.toUpperCase(); } // r = Rw и т.п.
+    const b = BASE_MOVES[base];
+    mv = {axis:b.axis, layers:b.layers.slice(), turns:b.turns};
+    if(w === 'w' && 'RLUDFB'.indexOf(base) >= 0) mv.layers = [b.layers[0], 0];
+  }
+  let dir = mv.turns > 0 ? 1 : -1;
+  const mag = dbl ? 2 : 1;
+  if(prime && !dbl) dir = -dir;
+  return {axis:mv.axis, layers:mv.layers, turns:dir*mag};
+}
+function parseAlgorithm(text){
+  const tokens = String(text).replace(/[()\[\]]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  return tokens.map(parseMoveToken);
+}
+function moveLabel(m){
+  for(const set of [BASE_MOVES, ROT_MOVES]){
+    for(const k in set){
+      const v = set[k];
+      let match = v.axis === m.axis;
+      if(match && v.layers.length === m.layers.length){
+        match = v.layers.every(l => m.layers.indexOf(l) >= 0);
+      } else if(match && v.layers.length === 1 && m.layers.length === 2){
+        // широкий ход: внешний слой + средний (например Rw = слои [1,0])
+        match = m.layers.indexOf(v.layers[0]) >= 0 && m.layers.indexOf(0) >= 0 && 'RLUDFB'.indexOf(k) >= 0;
+      } else match = false;
+      if(!match) continue;
+      const base = (m.layers.length === 2) ? k + 'w' : k;
+      const vdir = v.turns > 0 ? 1 : -1, cdir = m.turns > 0 ? 1 : -1, mag = Math.abs(m.turns);
+      if(mag === 2) return base + '2';
+      return base + (cdir !== vdir ? "'" : '');
+    }
+  }
+  return '?';
+}
+function randomScramble(n){
+  n = n || 18;
+  const faces = ['R','L','U','D','F','B'], out = [];
+  let prev = '';
+  while(out.length < n){
+    const f = faces[Math.floor(Math.random()*6)];
+    if(f === prev) continue;
+    const r = Math.random();
+    out.push(f + (r < 0.45 ? '' : (r < 0.8 ? "'" : '2')));
+    prev = f;
+  }
+  return out.join(' ');
+}
+
+/* Мировая нормаль наклейки с учётом ориентации кубика */
+function stickerWorldNormal(cb, st){ return roundVec(matMulVec(cb.rot, st.n)); }
+
+function getStickerAt(state, pos, dir){
+  for(const cb of state.cubies){
+    if(cb.pos[0]===pos[0] && cb.pos[1]===pos[1] && cb.pos[2]===pos[2]){
+      for(const st of cb.stickers){
+        const wn = stickerWorldNormal(cb, st);
+        if(wn[0]===dir[0] && wn[1]===dir[1] && wn[2]===dir[2]) return st;
+      }
+    }
+  }
+  return null;
+}
+function isSolved(state){
+  for(const f of FACES6){
+    const d = DIR_OF_FACE[f];
+    let col = null;
+    for(const cb of state.cubies) for(const st of cb.stickers){
+      const wn = stickerWorldNormal(cb, st);
+      if(wn[0]===d[0] && wn[1]===d[1] && wn[2]===d[2]){
+        if(col === null) col = st.c;
+        else if(col !== st.c) return false;
+      }
+    }
+  }
+  return true;
+}
+/* Передняя грань (z=+1) как её видит камера: ряд сверху вниз, колонка слева
+   направо (смотрящий с +z, вверх +y, вправо +x). Ячейка i = row*3+col. */
+function frontGrid(state){
+  const g = new Array(9);
+  for(let r=0;r<3;r++) for(let c=0;c<3;c++){
+    const st = getStickerAt(state, [c-1, 1-r, 1], FRONT_DIR);
+    g[r*3+c] = st ? st.c : null;
+  }
+  return g;
+}
+/* Развёртка кубика: клетка сети → позиция кубика и нормаль грани */
+const NET_CELLS = [];
+(function buildNet(){
+  function add(face, col0, row0, posFn){
+    const dir = DIR_OF_FACE[face];
+    for(let r=0;r<3;r++) for(let c=0;c<3;c++){
+      NET_CELLS.push({face, col:col0+c, row:row0+r, pos:posFn(c,r), dir});
+    }
+  }
+  add('U', 3, 0, (c,r) => [c-1, 1, r-1]);
+  add('L', 0, 3, (c,r) => [-1, 1-r, c-1]);
+  add('F', 3, 3, (c,r) => [c-1, 1-r, 1]);
+  add('R', 6, 3, (c,r) => [1, 1-r, 1-c]);
+  add('B', 9, 3, (c,r) => [1-c, 1-r, -1]);
+  add('D', 3, 6, (c,r) => [c-1, -1, 1-r]);
+})();
+const NET_BY_KEY = {};
+for(const cell of NET_CELLS) NET_BY_KEY[cell.col+','+cell.row] = cell;
+
+function cellKey(pos, dir){ return pos.join(',')+'|'+dir.join(','); }
+
+/* ---------------- проверка легальности состояния настоящего кубика ------- */
+/* Порядок трёх граней у каждого угла/ребра — стандартный (как в cubejs). */
+const CORNERS = [
+  {p:[ 1, 1, 1], dirs:[[0,1,0],[1,0,0],[0,0,1]]},   // U R F
+  {p:[-1, 1, 1], dirs:[[0,1,0],[0,0,1],[-1,0,0]]},  // U F L
+  {p:[-1, 1,-1], dirs:[[0,1,0],[-1,0,0],[0,0,-1]]}, // U L B
+  {p:[ 1, 1,-1], dirs:[[0,1,0],[0,0,-1],[1,0,0]]},  // U B R
+  {p:[ 1,-1, 1], dirs:[[0,-1,0],[0,0,1],[1,0,0]]},  // D F R
+  {p:[-1,-1, 1], dirs:[[0,-1,0],[-1,0,0],[0,0,1]]}, // D L F
+  {p:[-1,-1,-1], dirs:[[0,-1,0],[0,0,-1],[-1,0,0]]},// D B L
+  {p:[ 1,-1,-1], dirs:[[0,-1,0],[1,0,0],[0,0,-1]]}, // D R B
+];
+const EDGES = [
+  {p:[ 1, 1, 0], dirs:[[0,1,0],[1,0,0]]},  // U R
+  {p:[-1, 1, 0], dirs:[[0,1,0],[-1,0,0]]}, // U L
+  {p:[ 0, 1, 1], dirs:[[0,1,0],[0,0,1]]},  // U F
+  {p:[ 0, 1,-1], dirs:[[0,1,0],[0,0,-1]]},  // U B
+  {p:[ 1,-1, 0], dirs:[[0,-1,0],[1,0,0]]}, // D R
+  {p:[-1,-1, 0], dirs:[[0,-1,0],[-1,0,0]]},// D L
+  {p:[ 0,-1, 1], dirs:[[0,-1,0],[0,0,1]]}, // D F
+  {p:[ 0,-1,-1], dirs:[[0,-1,0],[0,0,-1]]}, // D B
+  {p:[ 1, 0, 1], dirs:[[0,0,1],[1,0,0]]},  // F R
+  {p:[-1, 0, 1], dirs:[[0,0,1],[-1,0,0]]}, // F L
+  {p:[ 1, 0,-1], dirs:[[0,0,-1],[1,0,0]]}, // B R
+  {p:[-1, 0,-1], dirs:[[0,0,-1],[-1,0,0]]},// B L
+];
+function comboKey(set){ return set.slice().sort().join(''); }
+function permParity(arr){
+  let p = 0; const seen = new Array(arr.length).fill(false);
+  for(let i=0;i<arr.length;i++){
+    if(seen[i]) continue;
+    let j = i, len = 0;
+    while(!seen[j]){ seen[j] = true; j = arr[j]; len++; }
+    p ^= (len-1) & 1;
+  }
+  return p;
+}
+/* Группа из 24 жёстких ориентаций куба (для проверки центров) */
+const ROT_GROUP = (function(){
+  const seen = new Map();
+  const id = [1,0,0, 0,1,0, 0,0,1];
+  seen.set(id.join(','), id);
+  const queue = [id];
+  while(queue.length){
+    const m = queue.shift();
+    for(const ax of ['x','y','z']) for(const t of [-1,1]){
+      const q = roundMat(matMul(rotMat(ax, t*Math.PI/2), m));
+      const k = q.join(',');
+      if(!seen.has(k)){ seen.set(k, q); queue.push(q); }
+    }
+  }
+  return Array.from(seen.values());
+})();
+/* Возвращает {ok, counts, errors:[строки], badCells:[ключи клеток]}.
+   Законы настоящего кубика (включая ходы M/E/S и повороты x/y/z, которые
+   двигают центрчетыре грани вместе с ядром):
+   1) 9 наклеек каждого цвета;
+   2) центрчетыре грани стоят как жёсткий поворот собранного кубика
+      (24 допустимые ориентации ядра);
+   3) углы: корректные комбинации цветов, каждый угол — циклический поворот
+      своего эталонного порядка (зеркальные углы невозможны), сумма скруток
+      ≡ 0 (mod 3);
+   4) рёбра: корректные комбинации, сумма переворотов чётна;
+   5) чётность: sign(углы)·sign(рёбра)·sign(центры) = +1. */
+function validateState(state){
+  const errors = [], badCells = [];
+  const counts = {U:0,D:0,F:0,B:0,R:0,L:0};
+  for(const cb of state.cubies) for(const st of cb.stickers) counts[st.c]++;
+  for(const f of FACES6) if(counts[f] !== 9) errors.push('наклеек цвета '+f+': '+counts[f]+' (нужно 9)');
+
+  // --- 2) центры: должны быть одним из 24 жёстких поворотов ---
+  const centerClass = {};
+  for(const f of FACES6){
+    const d = DIR_OF_FACE[f];
+    const st = getStickerAt(state, d, d);
+    centerClass[f] = st ? st.c : null;
+  }
+  let centersOk = false;
+  for(const Q of ROT_GROUP){
+    let match = true;
+    for(const f of FACES6){
+      const posDir = roundVec(matMulVec(Q, DIR_OF_FACE[f]));
+      const posLetter = FACE_OF_DIR[posDir.join(',')];
+      if(!posLetter || centerClass[posLetter] !== f){ match = false; break; }
+    }
+    if(match){ centersOk = true; break; }
+  }
+  if(!centersOk){
+    errors.push('центры стоят невозможно — на настоящем кубике центрчетыре грани могут поворачиваться только вместе, как жёсткое целое');
+    for(const f of FACES6){ const d = DIR_OF_FACE[f]; badCells.push(cellKey(d, d)); }
+  }
+
+  // перестановка центров σ_c: класс X → буква позиции, где он сейчас стоит
+  let sigmaArr = null;
+  if(centersOk){
+    const sigma = [];
+    for(const X of FACES6){
+      let posLetter = null;
+      for(const P of FACES6) if(centerClass[P] === X) posLetter = P;
+      if(!posLetter){ sigmaArr = null; break; }
+      sigma.push(FACES6.indexOf(posLetter));
+    }
+    if(sigma.length === 6) sigmaArr = sigma;
+  }
+
+  const cornerSolved = CORNERS.map(c => c.dirs.map(d => FACE_OF_DIR[d.join(',')]));
+  const edgeSolved = EDGES.map(e => e.dirs.map(d => FACE_OF_DIR[d.join(',')]));
+  const cornerSolvedKeys = cornerSolved.map(comboKey);
+  const edgeSolvedKeys = edgeSolved.map(comboKey);
+
+  // --- 3) углы ---
+  const cornerPerm = []; const seenCorner = {};
+  let twistSum = 0;
+  for(let i=0;i<8;i++){
+    const c = CORNERS[i];
+    const cls = c.dirs.map(d => { const st = getStickerAt(state, c.p, d); return st ? st.c : null; });
+    if(cls.some(x => !x)){ errors.push('не читается угол'); cornerPerm.push(0); continue; }
+    const key = comboKey(cls);
+    const piece = cornerSolvedKeys.indexOf(key);
+    if(piece < 0 || seenCorner[key]){
+      errors.push('невозможный угол: ' + cls.join(''));
+      for(let k=0;k<3;k++) badCells.push(cellKey(c.p, c.dirs[k]));
+      cornerPerm.push(0);
+      continue;
+    }
+    seenCorner[key] = true;
+    cornerPerm.push(piece);
+    // циклический порядок: cls должен быть циклическим сдвигом порядка
+    // ЭТОГО УГЛА (piece), а не порядка позиции
+    const canon = cornerSolved[piece];
+    let twist = -1;
+    for(let r=0;r<3;r++){
+      let ok = true;
+      for(let k=0;k<3;k++) if(cls[k] !== canon[(k + r) % 3]){ ok = false; break; }
+      if(ok){ twist = r; break; }
+    }
+    if(twist < 0){
+      errors.push('зеркальный (невозможный) угол: ' + cls.join(''));
+      for(let k=0;k<3;k++) badCells.push(cellKey(c.p, c.dirs[k]));
+    } else twistSum += twist;
+  }
+  if(twistSum % 3 !== 0) errors.push('неверная суммарная скрутка углов — состояние недостижимо');
+
+  // --- 4) рёбра ---
+  const edgePerm = []; const seenEdge = {};
+  let flipSum = 0;
+  for(let i=0;i<12;i++){
+    const e = EDGES[i];
+    const cls = e.dirs.map(d => { const st = getStickerAt(state, e.p, d); return st ? st.c : null; });
+    if(cls.some(x => !x)){ errors.push('не читается ребро'); edgePerm.push(0); continue; }
+    const key = comboKey(cls);
+    const piece = edgeSolvedKeys.indexOf(key);
+    if(piece < 0 || seenEdge[key]){
+      errors.push('невозможное ребро: ' + cls.join(''));
+      for(let k=0;k<2;k++) badCells.push(cellKey(e.p, e.dirs[k]));
+      edgePerm.push(0);
+      continue;
+    }
+    seenEdge[key] = true;
+    edgePerm.push(piece);
+    const canon = edgeSolved[piece];
+    flipSum += (cls[0] === canon[0] && cls[1] === canon[1]) ? 0 : 1;
+  }
+  if(flipSum % 2 !== 0) errors.push('неверный суммарный переворот рёбер — состояние недостижимо');
+
+  // --- 5) чётность: sign(углы)·sign(рёбра)·sign(центры) = +1 ---
+  if(cornerPerm.length === 8 && edgePerm.length === 12 && sigmaArr){
+    if((permParity(cornerPerm) ^ permParity(edgePerm) ^ permParity(sigmaArr)) !== 0)
+      errors.push('нарушена чётность перестановок — состояние недостижимо');
+  }
+  return {ok: errors.length === 0, counts, errors, badCells};
+}
+
+function unitAxisVec(axis){
+  return axis==='x' ? [1,0,0] : axis==='y' ? [0,1,0] : [0,0,1];
+}
+/* Поворот точки p вокруг оси (единичный вектор axis) на угол ang (Родригес) */
+function rotAboutAxisPoint(p, axis, ang){
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const ax = axis[0], ay = axis[1], az = axis[2];
+  const dot = ax*p[0] + ay*p[1] + az*p[2];
+  const cx = ay*p[2] - az*p[1], cy = az*p[0] - ax*p[2], cz = ax*p[1] - ay*p[0];
+  return [
+    p[0]*c + cx*s + ax*dot*(1-c),
+    p[1]*c + cy*s + ay*dot*(1-c),
+    p[2]*c + cz*s + az*dot*(1-c)
+  ];
+}
+/* ==== CORE END ==== */
+
+/* ============================================================================
+   ЧАСТЬ 2 — РЕНДЕР 3D (Canvas 2D, перспектива, без зависимостей)
+   ============================================================================ */
+/* ==== RENDER BEGIN ==== */
+const GEOM = {HALF:0.468, ST_HALF:0.352, ST_OFF:0.482};
+const CAM_DIST_DEFAULT = 7.4;
+
+function makeProjector(view, W, H, camDist){
+  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw);
+  const cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+  const f = Math.min(W, H) * 1.32;
+  const cx = W/2, cyy = H/2;
+  function toView(p){
+    const x = p[0]*cy + p[2]*sy;
+    const z0 = -p[0]*sy + p[2]*cy;
+    const y = p[1];
+    const y2 = y*cp - z0*sp;
+    const z2 = y*sp + z0*cp;
+    return [x, y2, z2];
+  }
+  function project(p){
+    const v = toView(p);
+    const depth = Math.max(camDist - v[2], 0.2);
+    const s = f / depth;
+    return [cx + v[0]*s, cyy - v[1]*s, depth];
+  }
+  return {toView, project};
+}
+function tangentsOf(d){
+  if(d[0] !== 0) return [[0,1,0],[0,0,1]];
+  if(d[1] !== 0) return [[1,0,0],[0,0,1]];
+  return [[1,0,0],[0,1,0]];
+}
+function faceCorners(d, h){
+  const [u,v] = tangentsOf(d), c = [];
+  for(const [su,sv] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+    c.push([
+      d[0]*h + u[0]*h*su + v[0]*h*sv,
+      d[1]*h + u[1]*h*su + v[1]*h*sv,
+      d[2]*h + u[2]*h*su + v[2]*h*sv
+    ]);
+  }
+  return c;
+}
+function stickerCorners(d, off, h){
+  const [u,v] = tangentsOf(d), c = [];
+  for(const [su,sv] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+    c.push([
+      d[0]*off + u[0]*h*su + v[0]*h*sv,
+      d[1]*off + u[1]*h*su + v[1]*h*sv,
+      d[2]*off + u[2]*h*su + v[2]*h*sv
+    ]);
+  }
+  return c;
+}
+function buildScene(state, view, activeTurn, W, H, camDist){
+  const proj = makeProjector(view, W, H, camDist);
+  const polys = [];
+  const dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+  const turnIdx = activeTurn ? AXIS_IDX[activeTurn.axis] : -1;
+  const Q = activeTurn ? rotMat(activeTurn.axis, activeTurn.angle) : null;
+  for(const cb of state.cubies){
+    let center = cb.pos, rot = cb.rot;
+    if(activeTurn && activeTurn.layers.indexOf(cb.pos[turnIdx]) >= 0){
+      center = matMulVec(Q, center);
+      rot = matMul(Q, rot);
+    }
+    for(const d of dirs){
+      const world = faceCorners(d, GEOM.HALF).map(p => addv(center, matMulVec(rot, p)));
+      const nv = proj.toView(matMulVec(rot, d));
+      const z = world.reduce((a,p)=>a+proj.toView(p)[2], 0) / 4;
+      polys.push({pts: world.map(proj.project), z, normalView:nv, kind:'box'});
+    }
+    for(const st of cb.stickers){
+      const world = stickerCorners(st.n, GEOM.ST_OFF, GEOM.ST_HALF).map(p => addv(center, matMulVec(rot, p)));
+      const nv = proj.toView(matMulVec(rot, st.n));
+      const z = world.reduce((a,p)=>a+proj.toView(p)[2], 0) / 4;
+      polys.push({pts: world.map(proj.project), z, normalView:nv, kind:'sticker', color:st.c, sticker:st});
+    }
+  }
+  polys.sort((a,b) => a.z - b.z); // дальние первыми
+  return polys;
+}
+function hexRgb(hex){
+  const n = parseInt(hex.slice(1), 16);
+  return [(n>>16)&255, (n>>8)&255, n&255];
+}
+function rgbStr(r,g,b){
+  return 'rgb('+Math.max(0,Math.min(255,Math.round(r)))+','+Math.max(0,Math.min(255,Math.round(g)))+','+Math.max(0,Math.min(255,Math.round(b)))+')';
+}
+function pathPoly(ctx, pts){
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+}
+function roundedPoly(ctx, pts, r){
+  if(typeof ctx.quadraticCurveTo !== 'function'){ pathPoly(ctx, pts); return; }
+  ctx.beginPath();
+  for(let i=0;i<4;i++){
+    const p0 = pts[(i+3)%4], p1 = pts[i], p2 = pts[(i+1)%4];
+    const d1 = Math.hypot(p1[0]-p0[0], p1[1]-p0[1]) || 1;
+    const d2 = Math.hypot(p2[0]-p1[0], p2[1]-p1[1]) || 1;
+    const r1 = Math.min(r, d1/2), r2 = Math.min(r, d2/2);
+    const a = [p1[0] + (p0[0]-p1[0])*r1/d1, p1[1] + (p0[1]-p1[1])*r1/d1];
+    const b = [p1[0] + (p2[0]-p1[0])*r2/d2, p1[1] + (p2[1]-p1[1])*r2/d2];
+    if(i === 0) ctx.moveTo(a[0], a[1]); else ctx.lineTo(a[0], a[1]);
+    ctx.quadraticCurveTo(p1[0], p1[1], b[0], b[1]);
+  }
+  ctx.closePath();
+}
+const LIGHT_DIR = (function(){ const l = [-0.35, 0.62, 0.7]; const n = Math.hypot(l[0],l[1],l[2]); return [l[0]/n, l[1]/n, l[2]/n]; })();
+
+function drawScene(ctx, polys, W, H, hoverSticker){
+  // фон
+  let grad = null;
+  try{ if(ctx.createRadialGradient){ grad = ctx.createRadialGradient(W/2, H*0.42, 10, W/2, H*0.5, Math.max(W,H)*0.75); grad.addColorStop(0,'#39435c'); grad.addColorStop(0.55,'#232b3d'); grad.addColorStop(1,'#12161f'); } }catch(e){ grad = null; }
+  if(grad){ ctx.fillStyle = grad; } else { ctx.fillStyle = '#232b3d'; }
+  ctx.fillRect(0, 0, W, H);
+  for(const p of polys){
+    const nv = p.normalView;
+    const dot = nv[0]*LIGHT_DIR[0] + nv[1]*LIGHT_DIR[1] + nv[2]*LIGHT_DIR[2];
+    const br = 0.52 + 0.48*Math.max(0, dot);
+    if(p.kind === 'box'){
+      const base = [42, 44, 52];
+      ctx.fillStyle = rgbStr(base[0]*br, base[1]*br, base[2]*br);
+      pathPoly(ctx, p.pts); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1; ctx.stroke();
+    } else {
+      const c = hexRgb(FACE_COLORS[p.color] || '#888888');
+      const s = 0.58 + 0.42*br;
+      ctx.fillStyle = rgbStr(c[0]*s, c[1]*s, c[2]*s);
+      roundedPoly(ctx, p.pts, 5); ctx.fill();
+      if(hoverSticker && p.sticker === hoverSticker){
+        ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 2.5;
+      } else {
+        ctx.strokeStyle = 'rgba(0,0,0,0.30)'; ctx.lineWidth = 1;
+      }
+      ctx.stroke();
+    }
+  }
+}
+function renderFrame(ctx, state, view, activeTurn, W, H, camDist, hoverSticker){
+  const polys = buildScene(state, view, activeTurn, W, H, camDist);
+  drawScene(ctx, polys, W, H, hoverSticker);
+}
+function pointInQuad(px, py, q){
+  let pos = 0, neg = 0;
+  for(let i=0;i<4;i++){
+    const a = q[i], b = q[(i+1)%4];
+    const cr = (b[0]-a[0])*(py-a[1]) - (b[1]-a[1])*(px-a[0]);
+    if(cr > 0) pos++; else if(cr < 0) neg++;
+  }
+  return pos === 0 || neg === 0;
+}
+/* Попадание курсора в наклейку: возвращает {cubie, sticker, center} или null */
+function pickSticker(state, view, px, py, W, H, camDist){
+  const proj = makeProjector(view, W, H, camDist);
+  let best = null;
+  for(const cb of state.cubies){
+    for(const st of cb.stickers){
+      const world = stickerCorners(st.n, GEOM.ST_OFF, GEOM.ST_HALF).map(p => addv(cb.pos, matMulVec(cb.rot, p)));
+      const scr = world.map(proj.project);
+      // небольшое расширение квадрата для удобства попадания
+      const mx = (scr[0][0]+scr[1][0]+scr[2][0]+scr[3][0])/4;
+      const my = (scr[0][1]+scr[1][1]+scr[2][1]+scr[3][1])/4;
+      const ex = scr.map(p => [mx + (p[0]-mx)*1.06, my + (p[1]-my)*1.06]);
+      if(pointInQuad(px, py, ex)){
+        const z = world.reduce((a,p)=>a+proj.toView(p)[2], 0) / 4;
+        if(!best || z > best.z){
+          const lc = [st.n[0]*GEOM.ST_OFF, st.n[1]*GEOM.ST_OFF, st.n[2]*GEOM.ST_OFF];
+          best = {cubie:cb, sticker:st, z, center:addv(cb.pos, matMulVec(cb.rot, lc))};
+        }
+      }
+    }
+  }
+  return best;
+}
+/* ==== RENDER END ==== */
+
+/* ============================================================================
+   ЧАСТЬ 3 — ЦВЕТА: sRGB → Lab для распознавания камерой
+   ============================================================================ */
+/* ==== COLOR BEGIN ==== */
+function rgb2lab(rgb){
+  let R = rgb[0]/255, G = rgb[1]/255, B = rgb[2]/255;
+  R = R <= 0.04045 ? R/12.92 : Math.pow((R+0.055)/1.055, 2.4);
+  G = G <= 0.04045 ? G/12.92 : Math.pow((G+0.055)/1.055, 2.4);
+  B = B <= 0.04045 ? B/12.92 : Math.pow((B+0.055)/1.055, 2.4);
+  let x = (R*0.4124 + G*0.3576 + B*0.1805) / 0.95047;
+  let y = (R*0.2126 + G*0.7152 + B*0.0722);
+  let z = (R*0.0193 + G*0.1192 + B*0.9505) / 1.08883;
+  const f = v => v > 0.008856 ? Math.cbrt(v) : (7.787*v + 16/116);
+  x = f(x); y = f(y); z = f(z);
+  return [116*y - 16, 500*(x - y), 200*(y - z)];
+}
+function labDist(a, b){ return Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]); }
+/* ==== COLOR END ==== */
+
+/* ============================================================================
+   ЧАСТЬ 4 — ПРИЛОЖЕНИЕ (DOM)
+   ============================================================================ */
+(function(){
+const $ = id => document.getElementById(id);
+
+/* ---------------------------------------------------------------- состояние */
+const app = {
+  state: solvedState(),
+  view: {yaw:-0.62, pitch:0.42},
+  camDist: CAM_DIST_DEFAULT,
+  queue: [],            // {move, dur, record, source}
+  anim: null,           // {axis, layers, from, to, angle, t0, dur, commit, record, source}
+  history: [],
+  redoStack: [],
+  speed: 1,
+  drag: null,           // {type:'orbit'|'layer', ...}
+  hover: null,          // {sticker}
+  paintColor: 'U',
+  badCells: [],
+  W: 600, H: 500, dpr: 1,
+};
+const canvas = $('view'), ctx = canvas.getContext('2d');
+const netCanvas = $('net'), netCtx = netCanvas.getContext('2d');
+const stage = $('stage');
+
+/* --------------------------------------------------------------- развёртка */
+const NET_CELL_PX = 21, NET_PAD = 8;
+function setupNetCanvas(){
+  const w = 12*NET_CELL_PX + 2*NET_PAD, h = 9*NET_CELL_PX + 2*NET_PAD;
+  netCanvas.width = w * 2; netCanvas.height = h * 2;
+  netCanvas.style.width = w + 'px'; netCanvas.style.height = h + 'px';
+  netCtx.setTransform(2,0,0,2,0,0);
+}
+/* opts: {labelsOnly, highlightFace, badCells:Set} */
+function drawNet(c, state, opts){
+  opts = opts || {};
+  const cell = opts.cell || NET_CELL_PX, pad = opts.pad || NET_PAD;
+  const w = 12*cell + 2*pad, h = 9*cell + 2*pad;
+  c.clearRect(0,0,w+4,h+4);
+  for(const cl of NET_CELLS){
+    const x = pad + cl.col*cell, y = pad + cl.row*cell;
+    let color = '#2a3247', letter = null;
+    if(opts.labelsOnly){
+      color = FACE_COLORS[cl.face]; letter = cl.face;
+    } else if(state){
+      const st = getStickerAt(state, cl.pos, cl.dir);
+      if(st){ color = FACE_COLORS[st.c]; letter = (cl.pos.filter(v=>v!==0).length === 1) ? st.c : null; }
+    }
+    c.fillStyle = color;
+    c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 1;
+    if(typeof c.roundRect === 'function'){
+      c.beginPath(); c.roundRect(x+1.5, y+1.5, cell-3, cell-3, 4); c.fill(); c.stroke();
+    } else {
+      c.fillRect(x+1.5, y+1.5, cell-3, cell-3); c.strokeRect(x+1.5, y+1.5, cell-3, cell-3);
+    }
+    if(opts.highlightFace === cl.face){
+      c.strokeStyle = '#ffffff'; c.lineWidth = 2;
+      c.strokeRect(x+1, y+1, cell-2, cell-2);
+    }
+    if(opts.badCells && opts.badCells.has(cellKey(cl.pos, cl.dir))){
+      c.strokeStyle = '#ff4d4d'; c.lineWidth = 2.5;
+      c.strokeRect(x+1, y+1, cell-2, cell-2);
+    }
+    if(letter){
+      c.fillStyle = 'rgba(0,0,0,0.62)';
+      c.font = '700 ' + Math.round(cell*0.42) + 'px sans-serif';
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(letter, x + cell/2, y + cell/2 + 1);
+    }
+  }
+}
+function drawNetUI(){
+  drawNet(netCtx, app.state, {badCells: new Set(app.badCells)});
+}
+
+/* ------------------------------------------------------------------ палитра */
+function buildPalette(){
+  const pal = $('palette');
+  pal.innerHTML = '';
+  for(const f of FACES6){
+    const b = document.createElement('button');
+    b.className = 'sw' + (app.paintColor === f ? ' sel' : '');
+    b.style.background = FACE_COLORS[f];
+    b.textContent = f;
+    b.title = 'Цвет грани «' + FACE_NAMES_RU[f] + '» (' + f + ')';
+    b.addEventListener('click', () => { app.paintColor = f; buildPalette(); });
+    pal.appendChild(b);
+  }
+}
+
+/* -------------------------------------------------------------- кнопки ходов */
+function buildMoveButtons(){
+  const main = $('moveMain'), spec = $('moveSpecial');
+  main.innerHTML = ''; spec.innerHTML = '';
+  const rows = [['R','U','F','D','L','B'], ["R'","U'","F'","D'","L'","B'"], ['R2','U2','F2','D2','L2','B2']];
+  for(const row of rows) for(const tok of row){
+    const b = document.createElement('button');
+    b.className = 'btn small'; b.textContent = tok.replace("'", '′');
+    b.addEventListener('click', () => queueUserMove(tok));
+    main.appendChild(b);
+  }
+  for(const tok of ['M',"M'",'E',"E'",'S',"S'",'x','y','z']){
+    const b = document.createElement('button');
+    b.className = 'btn small'; b.textContent = tok.replace("'", '′');
+    b.addEventListener('click', () => queueUserMove(tok));
+    spec.appendChild(b);
+  }
+}
+function queueUserMove(tok){
+  try{
+    app.queue.push({move: parseMoveToken(tok), dur: quarterDur(), record: true, source: 'manual'});
+    hideMsg($('simMsg'));
+  }catch(e){ showMsg($('simMsg'), e.message, 'err'); }
+}
+function quarterDur(){ return 210 / app.speed; }
+
+/* ----------------------------------------------------------------- журнал */
+function renderLog(){
+  const log = $('log');
+  if(!app.history.length && !app.queue.length){
+    log.innerHTML = '<span class="muted">Журнал ходов пуст</span>';
+    return;
+  }
+  let html = app.history.slice(-60).map(m =>
+    '<span class="m' + (m.source === 'cam' ? ' cam' : '') + '">' + moveLabel(m) + '</span>'
+  ).join(' ');
+  const pending = app.queue.filter(q => q.record).map(q => moveLabel(q.move));
+  if(pending.length) html += ' <span class="muted">| ' + pending.join(' ') + '</span>';
+  log.innerHTML = html;
+  log.scrollTop = log.scrollHeight;
+}
+
+/* ------------------------------------------------- обновление состояния UI */
+function afterStateChange(){
+  drawNetUI();
+  renderLog();
+  updateSolvedBadge();
+  updateNetStatus();
+}
+function updateSolvedBadge(){
+  const settled = !app.anim && !app.queue.length;
+  const solved = isSolved(app.state);
+  $('stageSolved').classList.toggle('show', solved && app.history.length > 0 && settled);
+}
+function updateNetStatus(){
+  const v = validateState(app.state);
+  app.badCells = v.badCells;
+  const el = $('netStatus');
+  if(v.ok){
+    el.textContent = 'Состояние корректно: 9 наклеек каждого цвета, все законы кубика соблюдены ✓';
+    el.className = 'msg ok';
+  } else {
+    el.textContent = '⚠ ' + v.errors.slice(0,3).join('; ') + (v.errors.length > 3 ? ' …' : '');
+    el.className = 'msg err';
+  }
+  drawNetUI();
+}
+function showMsg(el, text, cls){
+  el.textContent = text;
+  el.className = 'msg' + (cls ? ' ' + cls : '');
+}
+let msgTimer = null;
+function flashSimMsg(text, cls){
+  showMsg($('simMsg'), text, cls);
+  clearTimeout(msgTimer);
+  msgTimer = setTimeout(() => showMsg($('simMsg'), '', ''), 3500);
+}
+function hideMsg(el){ showMsg(el, '', ''); }
+
+/* --------------------------------------------------------- очередь и анимация */
+function startAnim(a){ app.anim = a; }
+function enqueueMoves(moves, perQuarter, record, source){
+  for(const m of moves){
+    app.queue.push({move: m, dur: perQuarter * (Math.abs(m.turns) === 2 ? 1.45 : 1), record: record !== false, source: source || 'manual'});
+  }
+}
+function easeInOut(t){ return t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3)/2; }
+
+function tick(now){
+  if(app.anim){
+    const a = app.anim;
+    let t = (now - a.t0) / a.dur;
+    if(t >= 1) t = 1;
+    a.angle = a.from + (a.to - a.from) * easeInOut(t);
+    if(t === 1){
+      app.anim = null;
+      if(a.commit){
+        applyMove(app.state, a.commit);
+        if(a.record){
+          const rec = {axis:a.commit.axis, layers:a.commit.layers.slice(), turns:a.commit.turns, source:a.source || 'manual'};
+          app.history.push(rec);
+          app.redoStack.length = 0;
+        }
+      }
+      afterStateChange();
+    }
+  } else if(app.queue.length && !(app.drag && app.drag.type === 'layer')){
+    const q = app.queue.shift();
+    const target = q.move.turns * Math.PI / 2;
+    startAnim({
+      axis: q.move.axis, layers: q.move.layers,
+      from: 0, to: target, angle: 0,
+      t0: performance.now(), dur: Math.max(60, q.dur),
+      commit: q.move, record: q.record, source: q.source
+    });
+    renderLog();
+  }
+  render();
+  requestAnimationFrame(tick);
+}
+function render(){
+  const activeTurn = app.anim ? {axis: app.anim.axis, layers: app.anim.layers, angle: app.anim.angle}
+    : (app.drag && app.drag.type === 'layer' && app.drag.moved
+        ? {axis: app.drag.axis, layers: [app.drag.layer], angle: app.drag.angleAxis}
+        : null);
+  renderFrame(ctx, app.state, app.view, activeTurn, app.W, app.H, app.camDist, app.hover ? app.hover.sticker : null);
+}
+
+/* -------------------------------------------------------------- ход мышью */
+function canvasPoint(e){
+  const r = canvas.getBoundingClientRect();
+  return [e.clientX - r.left, e.clientY - r.top];
+}
+canvas.addEventListener('pointerdown', e => {
+  if(e.button !== 0 && e.button !== 2) return;
+  canvas.setPointerCapture(e.pointerId);
+  const [px, py] = canvasPoint(e);
+  const canGrab = e.button === 0 && !app.anim && !app.queue.length;
+  const hit = canGrab ? pickSticker(app.state, app.view, px, py, app.W, app.H, app.camDist) : null;
+  if(hit){
+    const n = stickerWorldNormal(hit.cubie, hit.sticker);
+    const axisLetter = n[0] !== 0 ? 'x' : (n[1] !== 0 ? 'y' : 'z');
+    const ai = AXIS_IDX[axisLetter];
+    const axisVec = unitAxisVec(axisLetter);
+    const g = hit.center;
+    const eps = 0.22;
+    const g2 = rotAboutAxisPoint(g, axisVec, eps);
+    const proj = makeProjector(app.view, app.W, app.H, app.camDist);
+    const s1 = proj.project(g), s2 = proj.project(g2);
+    const S = [s2[0]-s1[0], s2[1]-s1[1]];
+    app.drag = {
+      type:'layer', startX:px, startY:py, moved:false,
+      axis:axisLetter, layer:hit.cubie.pos[ai],
+      S, angleAxis:0
+    };
+    canvas.style.cursor = 'grabbing';
+  } else {
+    app.drag = {type:'orbit', lastX:px, lastY:py};
+    canvas.style.cursor = 'grabbing';
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  const [px, py] = canvasPoint(e);
+  const d = app.drag;
+  if(!d){
+    if(!app.anim){
+      const hit = pickSticker(app.state, app.view, px, py, app.W, app.H, app.camDist);
+      app.hover = hit;
+      canvas.style.cursor = hit ? 'pointer' : 'grab';
+    }
+    return;
+  }
+  if(d.type === 'orbit'){
+    const dx = px - d.lastX, dy = py - d.lastY;
+    d.lastX = px; d.lastY = py;
+    app.view.yaw += dx * 0.0085;
+    app.view.pitch = Math.max(-1.45, Math.min(1.45, app.view.pitch + dy * 0.0085));
+  } else if(d.type === 'layer'){
+    const dx = px - d.startX, dy = py - d.startY;
+    if(!d.moved && Math.hypot(dx, dy) > 4) d.moved = true;
+    if(d.moved){
+      const den = d.S[0]*d.S[0] + d.S[1]*d.S[1];
+      let ang = den > 4 ? (dx*d.S[0] + dy*d.S[1]) / den : 0;
+      ang = Math.max(-Math.PI, Math.min(Math.PI, ang));
+      d.angleAxis = ang;
+    }
+  }
+});
+canvas.addEventListener('pointerup', e => {
+  const d = app.drag;
+  app.drag = null;
+  canvas.style.cursor = 'grab';
+  if(!d || d.type !== 'layer') return;
+  const ang = d.angleAxis;
+  const quarter = Math.PI / 2;
+  let snapped = Math.round(ang / quarter);
+  if(snapped > 2) snapped = 2; if(snapped < -2) snapped = -2;
+  if(!d.moved || snapped === 0){
+    // плавно вернуть слой на место
+    if(Math.abs(ang) > 0.001){
+      startAnim({axis:d.axis, layers:[d.layer], from:ang, to:0, angle:ang,
+        t0:performance.now(), dur:130, commit:null, record:false});
+    }
+    return;
+  }
+  const commit = {axis:d.axis, layers:[d.layer], turns:snapped};
+  startAnim({
+    axis:d.axis, layers:[d.layer], from:ang, to:snapped*quarter, angle:ang,
+    t0:performance.now(), dur:170, commit, record:true, source:'manual'
+  });
+});
+canvas.addEventListener('pointercancel', () => { app.drag = null; canvas.style.cursor = 'grab'; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  app.camDist = Math.max(4.2, Math.min(13, app.camDist * (e.deltaY > 0 ? 1.07 : 0.935)));
+}, {passive:false});
+
+/* -------------------------------------------------------------- клавиатура */
+window.addEventListener('keydown', e => {
+  const tag = e.target && e.target.tagName;
+  if(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if((e.ctrlKey || e.metaKey) && k === 'z'){ e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
+  if((e.ctrlKey || e.metaKey) && k === 'y'){ e.preventDefault(); doRedo(); return; }
+  const map = {r:'R', l:'L', u:'U', d:'D', f:'F', b:'B', m:'M', e:'E', s:'S', x:'x', y:'y', z:'z'};
+  if(map[k] && !e.ctrlKey && !e.metaKey){
+    let tok = map[k];
+    if(e.altKey){ tok += '2'; e.preventDefault(); }
+    else if(e.shiftKey) tok += "'";
+    queueUserMove(tok);
+    return;
+  }
+  if(e.key === 'ArrowLeft'){ app.view.yaw -= 0.12; e.preventDefault(); }
+  if(e.key === 'ArrowRight'){ app.view.yaw += 0.12; e.preventDefault(); }
+  if(e.key === 'ArrowUp'){ app.view.pitch = Math.max(-1.45, app.view.pitch - 0.12); e.preventDefault(); }
+  if(e.key === 'ArrowDown'){ app.view.pitch = Math.min(1.45, app.view.pitch + 0.12); e.preventDefault(); }
+});
+
+/* --------------------------------------------------------------- действия */
+function doUndo(){
+  if(!app.history.length || app.anim) return;
+  const mv = app.history.pop();
+  app.redoStack.push(mv);
+  app.queue.push({move: inverseMove(mv), dur: quarterDur(), record: false});
+  afterStateChange();
+}
+function doRedo(){
+  if(!app.redoStack.length || app.anim) return;
+  const mv = app.redoStack.pop();
+  app.queue.push({move: {axis:mv.axis, layers:mv.layers.slice(), turns:mv.turns}, dur: quarterDur(), record: true, source: mv.source});
+  app.history.push(mv);
+  afterStateChange();
+}
+function resetAll(){
+  app.state = solvedState();
+  app.queue = []; app.anim = null;
+  app.history = []; app.redoStack = [];
+  app.drag = null;
+  afterStateChange();
+  flashSimMsg('Кубик сброшен в собранное состояние', 'ok');
+}
+function applyScramble(asSet){
+  const text = $('scrambleInput').value.trim();
+  if(!text){ flashSimMsg('Введите ходы, например: R U R\' F2', 'err'); return; }
+  let moves;
+  try{ moves = parseAlgorithm(text); }
+  catch(e){ flashSimMsg(e.message, 'err'); return; }
+  if(!moves.length){ flashSimMsg('Пустая запись', 'err'); return; }
+  app.queue = []; app.anim = null;
+  if(asSet){
+    app.state = solvedState();
+    app.history = []; app.redoStack = [];
+    enqueueMoves(moves, 95, false);
+    flashSimMsg('Применяю скрамбл от собранного состояния…', 'ok');
+  } else {
+    enqueueMoves(moves, quarterDur(), true, 'manual');
+    flashSimMsg('Добавляю ходы к текущему состоянию…', 'ok');
+  }
+  afterStateChange();
+}
+
+/* --------------------------------------------------------------- развёртка: клики */
+netCanvas.addEventListener('click', e => {
+  if(app.anim || app.queue.length){ flashSimMsg('Дождитесь окончания анимации', 'warn'); return; }
+  const r = netCanvas.getBoundingClientRect();
+  const x = (e.clientX - r.left), y = (e.clientY - r.top);
+  const col = Math.floor((x - NET_PAD) / NET_CELL_PX);
+  const row = Math.floor((y - NET_PAD) / NET_CELL_PX);
+  const cl = NET_BY_KEY[col + ',' + row];
+  if(!cl) return;
+  const st = getStickerAt(app.state, cl.pos, cl.dir);
+  if(!st) return;
+  st.c = app.paintColor;
+  app.history = []; app.redoStack = []; // ручная правка = новая точка отсчёта
+  afterStateChange();
+});
+
+/* ------------------------------------------------------------------- вкладки */
+function setTab(which){
+  const sim = which === 'sim';
+  $('tabSim').classList.toggle('active', sim);
+  $('tabCam').classList.toggle('active', !sim);
+  $('panelSim').style.display = sim ? '' : 'none';
+  $('panelCam').style.display = sim ? 'none' : '';
+}
+$('tabSim').addEventListener('click', () => setTab('sim'));
+$('tabCam').addEventListener('click', () => setTab('cam'));
+
+/* простые кнопки */
+$('btnApplySet').addEventListener('click', () => applyScramble(true));
+$('btnApplyAdd').addEventListener('click', () => applyScramble(false));
+$('btnRandom').addEventListener('click', () => {
+  $('scrambleInput').value = randomScramble(18);
+  applyScramble(true);
+});
+$('btnReset').addEventListener('click', resetAll);
+$('btnUndo').addEventListener('click', doUndo);
+$('btnRedo').addEventListener('click', doRedo);
+$('speedRange').addEventListener('input', e => {
+  app.speed = parseFloat(e.target.value);
+  $('speedVal').textContent = app.speed.toFixed(1) + '×';
+});
+$('btnResetView').addEventListener('click', () => { app.view.yaw = -0.62; app.view.pitch = 0.42; app.camDist = CAM_DIST_DEFAULT; });
+$('btnResetColors').addEventListener('click', () => {
+  Object.assign(FACE_COLORS, STD_COLORS);
+  buildPalette(); drawNetUI();
+});
+
+/* ------------------------------------------------------------------ размеры */
+function resize(){
+  const r = stage.getBoundingClientRect();
+  app.W = Math.max(50, r.width); app.H = Math.max(50, r.height);
+  app.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(app.W * app.dpr);
+  canvas.height = Math.round(app.H * app.dpr);
+  ctx.setTransform(app.dpr, 0, 0, app.dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+if(typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(stage);
+
+/* ============================================================================
+   ЧАСТЬ 5 — КАМЕРА: сканирование и отслеживание настоящего кубика
+   ============================================================================ */
+const cam = {
+  stream: null, facing: 'user', on: false,
+  phase: 'off',            // off | scan | scanned | track
+  scanStep: -1,            // 0..5
+  rawFaces: [null,null,null,null,null,null],
+  refsRGB: null, refsLab: null,   // {F:[r,g,b], ...} по буквам-классам
+  guideFrac: 0.58,
+  obsRGB: null, obsCls: null,
+  steadyKey: '', steadyN: 0,
+  pending: null, pendingN: 0,
+  cooldownUntil: 0,
+  lastDetected: null,
+  paused: false,
+};
+const video = $('video');
+const offCanvas = document.createElement('canvas');
+const offCtx = offCanvas.getContext('2d', {willReadFrequently:true});
+const SCAN_ORDER = ['F','R','B','L','U','D'];
+const SCAN_INSTR = {
+  F:'Держите кубик ровно: одна грань смотрит на вас, верх — сверху. Покажите камере эту ПЕРЕДНЮЮ грань целиком в рамке.',
+  R:'Поверните кубик один раз влево (как башенку): правая грань встаёт на место передней. Покажите её.',
+  B:'Ещё раз поверните кубик влево. Теперь к камере смотрит задняя грань.',
+  L:'Ещё раз влево — грань, которая была слева.',
+  U:'Не вращая вокруг вертикали, наклоните кубик на себя: верхняя грань должна смотреть в камеру.',
+  D:'Дважды поверните кубик влево — к камере встанет нижняя грань (она была сзади).'
+};
+const CLASS_MAX_DE = 50, CLASS_MIN_MARGIN = 5;
+
+function setCamStatus(text, cls){
+  const el = $('camStatus');
+  el.textContent = text;
+  el.className = 'status ' + (cls || 'idle');
+  const st = $('stageCamStatus');
+  if(cam.on && cam.phase === 'track'){
+    st.className = 'camstat show ' + (cls || '');
+    st.textContent = '📷 ' + text;
+  } else st.className = 'camstat';
+}
+function camFail(msg){
+  showMsg($('camMsg'), msg, 'err');
+}
+$('btnCamToggle').addEventListener('click', () => cam.on ? stopCam() : startCam());
+$('btnCamFlip').addEventListener('click', () => {
+  cam.facing = cam.facing === 'user' ? 'environment' : 'user';
+  if(cam.on){ stopCam(true); startCam(); }
+});
+async function startCam(){
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    camFail('Этот браузер не поддерживает камеру. Откройте страницу в современном браузере по https.');
+    return;
+  }
+  try{
+    cam.stream = await navigator.mediaDevices.getUserMedia({
+      video: {width:{ideal:1280}, height:{ideal:720}, facingMode:{ideal:cam.facing}},
+      audio: false
+    });
+  }catch(err){
+    camFail('Не удалось открыть камеру: ' + (err && err.name ? err.name + '. ' : '') +
+      'Разрешите доступ к камере. Если вы в предпросмотре Arena — откройте страницу в отдельной вкладке браузера по https; симуляция мышью работает и без камеры.');
+    return;
+  }
+  video.srcObject = cam.stream;
+  cam.on = true;
+  cam.phase = 'scanned' === cam.phase ? 'scanned' : 'scan';
+  $('btnCamToggle').textContent = 'Выключить камеру';
+  $('btnCamFlip').style.display = '';
+  $('camBox').style.display = '';
+  $('guideRow').style.display = '';
+  $('liveCard').style.display = '';
+  $('btnScanStart').disabled = false;
+  showMsg($('camMsg'), 'Камера включена. Держите кубик передней гранью в рамке.', 'ok');
+  video.addEventListener('loadedmetadata', () => {
+    const box = $('camBox');
+    box.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
+    updateGuideSize();
+  }, {once:true});
+  updateGuideSize();
+  camTimerStart();
+}
+function stopCam(silent){
+  camTimerStop();
+  if(cam.stream) cam.stream.getTracks().forEach(t => t.stop());
+  cam.stream = null; cam.on = false; cam.phase = 'off';
+  video.srcObject = null;
+  $('btnCamToggle').textContent = 'Включить камеру';
+  $('camBox').style.display = 'none';
+  $('guideRow').style.display = 'none';
+  $('liveCard').style.display = 'none';
+  $('btnCamFlip').style.display = 'none';
+  $('btnScanStart').disabled = true;
+  setCamStatus('Камера выключена', 'idle');
+  $('stageCamStatus').className = 'camstat';
+  if(!silent) showMsg($('camMsg'), 'Камера выключена.', '');
+}
+$('guideSize').addEventListener('input', e => {
+  cam.guideFrac = parseInt(e.target.value, 10) / 100;
+  updateGuideSize();
+});
+function updateGuideSize(){
+  const box = $('camBox'), g = $('guide');
+  const r = box.getBoundingClientRect();
+  const side = cam.guideFrac * Math.min(r.width, r.height);
+  g.style.width = side + 'px'; g.style.height = side + 'px';
+}
+window.addEventListener('resize', updateGuideSize);
+
+/* ------------------------------------------------------- обработка кадров */
+let camTimer = null;
+function camTimerStart(){ camTimerStop(); camTimer = setInterval(camTick, 100); }
+function camTimerStop(){ if(camTimer){ clearInterval(camTimer); camTimer = null; } }
+document.addEventListener('visibilitychange', () => { /* тик сам пропустит, если скрыто */ });
+
+function drawVideoToOffscreen(){
+  if(!video.videoWidth) return false;
+  if(offCanvas.width !== video.videoWidth || offCanvas.height !== video.videoHeight){
+    offCanvas.width = video.videoWidth; offCanvas.height = video.videoHeight;
+  }
+  offCtx.drawImage(video, 0, 0, offCanvas.width, offCanvas.height);
+  return true;
+}
+function guideInVideoPx(){
+  const box = $('camBox').getBoundingClientRect();
+  const scale = video.videoWidth / box.width;
+  const sideCss = cam.guideFrac * Math.min(box.width, box.height);
+  const side = sideCss * scale;
+  const gx = video.videoWidth/2 - side/2;
+  const gy = video.videoHeight/2 - side/2;
+  return {gx, gy, side};
+}
+function sampleGridRGB(){
+  const {gx, gy, side} = guideInVideoPx();
+  const cell = side/3, out = [];
+  for(let r=0;r<3;r++) for(let c=0;c<3;c++){
+    const cxp = gx + (c+0.5)*cell, cyp = gy + (r+0.5)*cell;
+    const hw = Math.max(2, Math.round(cell*0.22));
+    const x0 = Math.max(0, Math.min(offCanvas.width-1-2*hw, Math.round(cxp-hw)));
+    const y0 = Math.max(0, Math.min(offCanvas.height-1-2*hw, Math.round(cyp-hw)));
+    const d = offCtx.getImageData(x0, y0, 2*hw, 2*hw).data;
+    let R=0, G=0, B=0, n=0;
+    for(let i=0;i<d.length;i+=4){ R+=d[i]; G+=d[i+1]; B+=d[i+2]; n++; }
+    out.push([R/n, G/n, B/n]);
+  }
+  return out;
+}
+function classifySamples(rgb, wb){
+  const out = [], confs = [];
+  for(let i=0;i<9;i++){
+    let s = rgb[i];
+    if(wb) s = [s[0]*wb[0], s[1]*wb[1], s[2]*wb[2]];
+    const lab = rgb2lab(s);
+    let best = null, bd = 1e9, sd = 1e9;
+    for(const k in cam.refsLab){
+      const d = labDist(lab, cam.refsLab[k]);
+      if(d < bd){ sd = bd; bd = d; best = k; }
+      else if(d < sd) sd = d;
+    }
+    if(best && bd < CLASS_MAX_DE && (sd - bd) > CLASS_MIN_MARGIN){ out.push(best); confs.push(bd); }
+    else { out.push(null); confs.push(bd); }
+  }
+  return {cls: out, confs};
+}
+function computeWB(rgb){
+  // компенсация экспозиции по центральной наклейке передней грани
+  if(!cam.refsRGB || !cam.refsRGB._front) return null;
+  const ref = cam.refsRGB[cam.refsRGB._front];
+  const obs = rgb[4];
+  const cl = v => Math.max(0.55, Math.min(1.8, v));
+  return [cl(ref[0]/Math.max(obs[0],1)), cl(ref[1]/Math.max(obs[1],1)), cl(ref[2]/Math.max(obs[2],1))];
+}
+function updateLiveGridUI(rgb, cls){
+  const g = $('liveGrid');
+  if(!g.children.length){ for(let i=0;i<9;i++) g.appendChild(document.createElement('div')); }
+  for(let i=0;i<9;i++){
+    const el = g.children[i];
+    el.style.background = rgb ? rgbStr(rgb[i][0], rgb[i][1], rgb[i][2]) : '#222';
+    el.textContent = cls && cls[i] ? cls[i] : '';
+  }
+}
+function updateExpGridUI(){
+  const g = $('expGrid');
+  if(!g.children.length){ for(let i=0;i<9;i++) g.appendChild(document.createElement('div')); }
+  const exp = frontGrid(app.state);
+  for(let i=0;i<9;i++){
+    const el = g.children[i];
+    el.style.background = exp[i] ? FACE_COLORS[exp[i]] : '#222';
+    el.textContent = exp[i] || '';
+  }
+  const center = exp[4];
+  $('frontInd').innerHTML = center
+    ? 'Сейчас к камере обращена грань <b style="display:inline-block;width:12px;height:12px;border-radius:3px;background:' + FACE_COLORS[center] + ';border:1px solid #000;vertical-align:-1px"></b> <b>' + center + '</b> (' + FACE_NAMES_RU[center] + ')'
+    : '';
+}
+function gridMatch(exp, obs){
+  let m = 0;
+  for(let i=0;i<9;i++) if(obs[i] && exp[i] === obs[i]) m++;
+  return m;
+}
+
+/* ---------------------------------------------------- цикл обработки камеры */
+function camTick(){
+  if(!cam.on || document.hidden) return;
+  if(!drawVideoToOffscreen()) return;
+  const rgb = sampleGridRGB();
+  cam.obsRGB = rgb;
+  updateExpGridUI();
+
+  if(cam.phase === 'scan'){
+    updateLiveGridUI(rgb, null);
+    return;
+  }
+  if(cam.phase !== 'track' || cam.paused){
+    updateLiveGridUI(rgb, null);
+    return;
+  }
+  // --- режим отслеживания ---
+  const expNow = frontGrid(app.state);
+  // классифицируем без поправки на экспозицию; баланс белого применяем
+  // только если наблюдаемый центр совпадает с ожидаемым по цвету
+  let res = classifySamples(rgb, null);
+  if(cam.refsLab && res.cls[4] && res.cls[4] === expNow[4]){
+    cam.refsRGB._front = expNow[4];
+    const wb = computeWB(rgb);
+    if(wb) res = classifySamples(rgb, wb);
+  }
+  cam.obsCls = res.cls;
+  updateLiveGridUI(rgb, res.cls);
+  const centerOk = res.cls[4] !== null && res.confs[4] < 42;
+  const readable = res.cls.filter(Boolean).length;
+  if(!centerOk || readable < 6){
+    setCamStatus('Не вижу кубик — поднеси переднюю грань в рамке', 'warn');
+    cam.steadyKey = ''; cam.pending = null; cam.pendingN = 0;
+    return;
+  }
+  const key = res.cls.map(x => x || '-').join('');
+  if(key !== cam.steadyKey){ cam.steadyKey = key; cam.steadyN = 1; cam.pending = null; cam.pendingN = 0; return; }
+  cam.steadyN++;
+  if(cam.steadyN < 2) return;
+  const now = performance.now();
+  if(now < cam.cooldownUntil){ return; }
+
+  const obs = res.cls;
+  const exp = frontGrid(app.state);
+  const R = readable;
+  const m0 = gridMatch(exp, obs);
+  if(R >= 7 && m0 >= R - 1){
+    setCamStatus('Кубик в кадре ✓ жду поворот', 'ok');
+    cam.pending = null; cam.pendingN = 0;
+    return;
+  }
+  // ищем ход, объясняющий изменение
+  let best = null, bestM = -1;
+  for(const cand of CANDIDATES){
+    const tmp = cloneState(app.state);
+    applyMove(tmp, cand);
+    const m = gridMatch(frontGrid(tmp), obs);
+    if(m > bestM){ bestM = m; best = cand; }
+  }
+  if(best && R >= 8 && bestM === R && bestM >= m0 + 2){
+    const label = moveLabel(best);
+    if(cam.pending && moveLabel(cam.pending) === label) cam.pendingN++;
+    else { cam.pending = best; cam.pendingN = 1; }
+    setCamStatus('Похоже на ход ' + label + '…', 'ok');
+    if(cam.pendingN >= 3){
+      commitDetectedMove(best);
+      cam.pending = null; cam.pendingN = 0;
+      cam.steadyKey = '';
+    }
+  } else {
+    cam.pending = null; cam.pendingN = 0;
+    if(R >= 7 && m0 < R - 1){
+      setCamStatus('Вижу изменение, но не понимаю ход. Выровняй кубик в рамке или сделай ход кнопкой.', 'warn');
+    }
+  }
+}
+const CANDIDATES = (function(){
+  const list = [];
+  for(const f of ['R','L','U','D','F','B']) for(const s of ['', "'", '2']) list.push(parseMoveToken(f + s));
+  for(const r of ['x','y','z']) for(const s of ['', "'", '2']) list.push(parseMoveToken(r + s));
+  return list;
+})();
+
+function commitDetectedMove(mv){
+  app.queue.push({move: {axis:mv.axis, layers:mv.layers.slice(), turns:mv.turns}, dur: quarterDur(), record: true, source: 'cam'});
+  cam.cooldownUntil = performance.now() + 650;
+  cam.lastDetected = mv;
+  const label = moveLabel(mv);
+  setCamStatus('Выполнен ход: ' + label, 'ok');
+  $('btnUndoCam').style.display = '';
+  // неоднозначность F ↔ z
+  const amb = ambiguousFamily(mv);
+  if(amb) showCorrectionBar(amb);
+}
+function ambiguousFamily(mv){
+  const l = moveLabel(mv);
+  if(l[0] === 'F') return {detected: l, options: ['z', "z'", 'z2']};
+  if(l[0] === 'z') return {detected: l, options: ['F', "F'", 'F2']};
+  return null;
+}
+function showCorrectionBar(amb){
+  const bar = $('corrBar');
+  bar.classList.add('show');
+  $('corrText').textContent = 'Распознан ход ' + amb.detected + '. Спереди он выглядит так же, как ' + amb.options.join('/') + '. Если вы вращали весь кубик (не грань) — выберите верный вариант:';
+  const btns = $('corrBtns');
+  btns.innerHTML = '';
+  for(const tok of amb.options){
+    const b = document.createElement('button');
+    b.className = 'btn small';
+    b.textContent = tok.replace("'", '′');
+    b.addEventListener('click', () => { replaceLastCamMove(tok); bar.classList.remove('show'); });
+    btns.appendChild(b);
+  }
+  const no = document.createElement('button');
+  no.className = 'btn small'; no.textContent = 'Нет, ход верный';
+  no.addEventListener('click', () => bar.classList.remove('show'));
+  btns.appendChild(no);
+}
+function replaceLastCamMove(tok){
+  if(!app.history.length) return;
+  const last = app.history[app.history.length - 1];
+  if(last.source !== 'cam') return;
+  app.history.pop();
+  app.queue.push({move: inverseMove(last), dur: quarterDur(), record: false});
+  app.queue.push({move: parseMoveToken(tok), dur: quarterDur(), record: true, source: 'cam'});
+  cam.cooldownUntil = performance.now() + 900;
+  renderLog();
+}
+$('btnUndoCam').addEventListener('click', () => {
+  if(!app.history.length) return;
+  const last = app.history[app.history.length - 1];
+  if(last.source !== 'cam'){ showMsg($('camMsg'), 'Последний ход сделан не камерой — отмените его во вкладке «Симуляция».', 'warn'); return; }
+  app.history.pop();
+  app.redoStack.push(last);
+  app.queue.push({move: inverseMove(last), dur: quarterDur(), record: false});
+  cam.cooldownUntil = performance.now() + 800;
+  renderLog();
+});
+$('btnPauseTrack').addEventListener('click', () => {
+  cam.paused = !cam.paused;
+  $('btnPauseTrack').textContent = cam.paused ? '▶ Продолжить' : '⏸ Пауза';
+  if(cam.paused) setCamStatus('Отслеживание на паузе', 'idle');
+});
+
+/* ------------------------------------------------------------- сканирование */
+const scanMiniCanvas = $('scanMini'), scanMiniCtx = scanMiniCanvas.getContext('2d');
+function drawScanMini(highlightFace){
+  const c = scanMiniCtx;
+  c.clearRect(0, 0, 180, 136);
+  c.fillStyle = '#0f131c'; c.fillRect(0, 0, 180, 136);
+  // сетка кубика 12x9 с клеткой 12
+  const cell = 12, pad = 2;
+  const tmp = NET_CELLS;
+  for(const cl of tmp){
+    const x = pad + cl.col*cell + 2, y = pad + cl.row*cell;
+    c.fillStyle = FACE_COLORS[cl.face];
+    c.globalAlpha = (highlightFace && cl.face !== highlightFace) ? 0.30 : 1;
+    c.fillRect(x, y, cell-2, cell-2);
+    c.globalAlpha = 1;
+    if(cl.pos.filter(v=>v!==0).length === 1){
+      c.fillStyle = 'rgba(0,0,0,0.65)';
+      c.font = '700 8px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(cl.face, x + (cell-2)/2, y + (cell-2)/2 + 1);
+    }
+  }
+  if(highlightFace){
+    // рамка вокруг целевой грани
+    const cell0 = NET_CELLS.find(cl => cl.face === highlightFace && cl.col === Math.min(...NET_CELLS.filter(k=>k.face===highlightFace).map(k=>k.col)) && cl.row === Math.min(...NET_CELLS.filter(k=>k.face===highlightFace).map(k=>k.row)));
+    if(cell0){
+      c.strokeStyle = '#fff'; c.lineWidth = 2;
+      c.strokeRect(pad + cell0.col*cell + 1, cell0.row*cell - 1, cell*3 - 1, cell*3 - 1);
+    }
+  }
+}
+function renderScanDots(){
+  const d = $('scanDots');
+  d.innerHTML = '';
+  for(let i=0;i<6;i++){
+    const el = document.createElement('i');
+    if(cam.rawFaces[i]) el.className = 'done';
+    else if(i === cam.scanStep) el.className = 'cur';
+    d.appendChild(el);
+  }
+}
+function renderScanPreview(){
+  const g = $('scanPreview');
+  if(!g.children.length){ for(let i=0;i<9;i++) g.appendChild(document.createElement('div')); }
+  const raw = (cam.scanStep >= 0 && cam.rawFaces[cam.scanStep]) ? cam.rawFaces[cam.scanStep] : cam.obsRGB;
+  for(let i=0;i<9;i++){
+    const el = g.children[i];
+    if(raw && raw[i]) el.style.background = rgbStr(raw[i][0], raw[i][1], raw[i][2]);
+    else el.style.background = '#222';
+    el.textContent = '';
+  }
+}
+function renderScanCounts(){
+  const wrap = $('scanCounts');
+  wrap.innerHTML = '';
+  if(!cam.refsLab){ return; }
+  const state = buildStateFromRaw();
+  if(!state) return;
+  const v = validateState(state);
+  for(const f of FACES6){
+    const el = document.createElement('span');
+    const okc = v.counts[f] === 9;
+    el.className = 'cnt ' + (okc ? 'good' : 'bad');
+    el.innerHTML = '<i style="background:' + FACE_COLORS[f] + '"></i>' + f + ': ' + v.counts[f] + '/9';
+    wrap.appendChild(el);
+  }
+}
+function buildStateFromRaw(){
+  // строит состояние из 6 снятых граней по калиброванным эталонам
+  if(!cam.refsLab || cam.rawFaces.some(f => !f)) return null;
+  const state = solvedState();
+  for(let step=0; step<6; step++){
+    const faceLetter = SCAN_ORDER[step];
+    const dir = DIR_OF_FACE[faceLetter];
+    for(let r=0;r<3;r++) for(let cc=0;cc<3;cc++){
+      // клетка (r,cc) как её видит камера для этой грани
+      const info = faceCellWorld(faceLetter, r, cc);
+      let cls = null;
+      const s = cam.rawFaces[step][r*3+cc];
+      const lab = rgb2lab(s);
+      let bd = 1e9;
+      for(const k in cam.refsLab){
+        const d = labDist(lab, cam.refsLab[k]);
+        if(d < bd){ bd = d; cls = k; }
+      }
+      const st = getStickerAt(state, info.pos, dir);
+      if(st) st.c = cls;
+    }
+  }
+  return state;
+}
+/* позиция наклейки грани faceLetter для экранной клетки (row, col), если
+   смотреть на эту грань снаружи в канонической ориентации (см. выше) */
+function faceCellWorld(faceLetter, row, col){
+  const D = DIR_OF_FACE[faceLetter];
+  const frames = {
+    F:{r:[1,0,0],  d:[0,-1,0]},
+    B:{r:[-1,0,0], d:[0,-1,0]},
+    R:{r:[0,0,-1], d:[0,-1,0]},
+    L:{r:[0,0,1],  d:[0,-1,0]},
+    U:{r:[1,0,0],  d:[0,0,1]},
+    D:{r:[1,0,0],  d:[0,0,-1]},
+  };
+  const fr = frames[faceLetter];
+  const pos = [
+    D[0] + fr.r[0]*(col-1) + fr.d[0]*(row-1),
+    D[1] + fr.r[1]*(col-1) + fr.d[1]*(row-1),
+    D[2] + fr.r[2]*(col-1) + fr.d[2]*(row-1),
+  ];
+  return {pos, dir:D};
+}
+$('btnScanStart').addEventListener('click', () => {
+  if(!cam.on) return;
+  cam.phase = 'scan';
+  cam.scanStep = 0;
+  cam.rawFaces = [null,null,null,null,null,null];
+  cam.refsLab = null; cam.refsRGB = null;
+  $('btnStartTrack').style.display = '';
+  $('btnPauseTrack').style.display = 'none';
+  $('btnUndoCam').style.display = 'none';
+  $('corrBar').classList.remove('show');
+  $('btnCapture').style.display = '';
+  $('btnRecapture').style.display = 'none';
+  $('btnReview').style.display = 'none';
+  $('scanCounts').innerHTML = '';
+  showScanStep();
+});
+function showScanStep(){
+  const letter = SCAN_ORDER[cam.scanStep];
+  $('scanInstr').textContent = 'Шаг ' + (cam.scanStep+1) + ' из 6 — грань «' + letter + '» (' + FACE_NAMES_RU[letter] + '). ' + SCAN_INSTR[letter];
+  drawScanMini(letter);
+  renderScanDots();
+  renderScanPreview();
+  setCamStatus('Сканирование: покажите грань ' + letter, 'ok');
+}
+$('btnCapture').addEventListener('click', () => {
+  if(cam.scanStep < 0 || cam.scanStep > 5) return;
+  // усредняем несколько кадров для устойчивости
+  const samples = [];
+  let n = 0;
+  const grab = () => {
+    if(!cam.on) return;
+    if(drawVideoToOffscreen()) samples.push(sampleGridRGB());
+    n++;
+    if(n < 6){ setTimeout(grab, 70); return; }
+    const avg = [];
+    for(let i=0;i<9;i++){
+      let R=0,G=0,B=0;
+      for(const s of samples){ R+=s[i][0]; G+=s[i][1]; B+=s[i][2]; }
+      avg.push([R/samples.length, G/samples.length, B/samples.length]);
+    }
+    cam.rawFaces[cam.scanStep] = avg;
+    renderScanPreview();
+    renderScanDots();
+    // автопереход к следующему шагу
+    let next = cam.scanStep + 1;
+    while(next < 6 && cam.rawFaces[next]) next++;
+    if(next < 6){
+      cam.scanStep = next;
+      showScanStep();
+      $('btnRecapture').style.display = '';
+    } else {
+      finishScanCapture();
+    }
+  };
+  grab();
+});
+$('btnRecapture').addEventListener('click', () => {
+  if(cam.scanStep < 0) return;
+  cam.rawFaces[cam.scanStep] = null;
+  showScanStep();
+});
+function finishScanCapture(){
+  // калибровка: эталон цвета класса = центральная наклейка снятой грани
+  cam.refsRGB = {}; cam.refsLab = {};
+  for(let step=0; step<6; step++){
+    const letter = SCAN_ORDER[step];
+    const center = cam.rawFaces[step][4];
+    cam.refsRGB[letter] = center;
+    cam.refsLab[letter] = rgb2lab(center);
+  }
+  // проверяем, что центры различимы
+  let dup = false;
+  for(let a=0;a<6;a++) for(let b=a+1;b<6;b++){
+    if(labDist(cam.refsLab[FACES6[a]], cam.refsLab[FACES6[b]]) < 12) dup = true;
+  }
+  cam.phase = 'scanned';
+  cam.scanStep = 5;
+  renderScanDots();
+  renderScanPreview();
+  $('btnCapture').style.display = 'none';
+  $('btnRecapture').style.display = '';
+  $('btnReview').style.display = '';
+  renderScanCounts();
+  drawScanMini(null);
+  if(dup){
+    $('scanInstr').textContent = '⚠ Два центра оказались почти одного цвета — распознавание будет путаться. Проверьте, все ли грани показаны правильно, и при разном свете переснимите проблемные.';
+  } else {
+    $('scanInstr').textContent = 'Все 6 граней сняты. Проверьте количества цветов (должно быть по 9) и нажмите «Готово — проверить наклейки»: программа заполнит развёртку, где можно поправить любой цвет кликом.';
+  }
+  setCamStatus('Сканирование завершено — проверьте наклейки', 'ok');
+}
+$('btnReview').addEventListener('click', () => {
+  const state = buildStateFromRaw();
+  if(!state) return;
+  // переносим цвета (как на вашем кубике) в палитру симулятора
+  for(const f of FACES6){
+    const c = cam.refsRGB[f];
+    FACE_COLORS[f] = rgbStr(c[0], c[1], c[2]);
+  }
+  app.state = state;
+  app.history = []; app.redoStack = [];
+  buildPalette();
+  setTab('sim');
+  afterStateChange();
+  const v = validateState(app.state);
+  if(v.ok) flashSimMsg('Кубик распознан! Проверьте наклейки и возвращайтесь во вкладку «Камера» → «Начать отслеживание».', 'ok');
+  else flashSimMsg('Состояние невозможно — исправьте наклейки, подсвеченные красным.', 'err');
+});
+$('btnStartTrack').addEventListener('click', () => {
+  if(!cam.refsLab){
+    showMsg($('camMsg'), 'Сначала отсканируйте кубик или задайте состояние вручную — затем отслеживание.', 'warn');
+    // разрешим отслеживание и без скана: эталоны из стандартной палитры
+    cam.refsRGB = {}; cam.refsLab = {};
+    for(const f of FACES6){
+      cam.refsRGB[f] = hexRgb(FACE_COLORS[f]);
+      cam.refsLab[f] = rgb2lab(hexRgb(FACE_COLORS[f]));
+    }
+    showMsg($('camMsg'), 'Эталоны цветов взяты из стандартной палитры — лучше сначала отсканировать кубик при вашем освещении.', 'warn');
+  }
+  const v = validateState(app.state);
+  if(!v.ok){
+    showMsg($('camMsg'), 'Текущее состояние кубика некорректно (' + v.errors[0] + '). Исправьте наклейки во вкладке «Симуляция».', 'err');
+    return;
+  }
+  cam.phase = 'track';
+  cam.paused = false;
+  cam.steadyKey = ''; cam.steadyN = 0;
+  cam.pending = null; cam.pendingN = 0;
+  cam.cooldownUntil = performance.now() + 400;
+  $('btnPauseTrack').style.display = '';
+  $('btnPauseTrack').textContent = '⏸ Пауза';
+  showMsg($('camMsg'), 'Отслеживание запущено. Крутите грани плавно. Поворот дальней грани (B) невидим — для неё есть кнопки ходов.', 'ok');
+  setCamStatus('Жду: поднесите кубик передней гранью в рамке', 'ok');
+  updateExpGridUI();
+});
+
+/* ------------------------------------------------------- инициализация UI */
+function init(){
+  setupNetCanvas();
+  buildPalette();
+  buildMoveButtons();
+  resize();
+  afterStateChange();
+  drawScanMini(null);
+  renderScanDots();
+  updateLiveGridUI(null, null);
+  updateExpGridUI();
+  requestAnimationFrame(tick);
+}
+init();
+})();
+</script>
+</body>
+</html>
